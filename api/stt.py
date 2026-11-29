@@ -38,6 +38,13 @@ def is_available() -> bool:
         return False
 
 
+_MODEL_NAME = "base.en"
+_INITIAL_PROMPT = (
+    "Personal voice brain dump: tasks, business plan template, startup ideas, "
+    "emails, meetings, calendar times, hiking, study notes, and reminders."
+)
+
+
 def _get_model():
     global _MODEL, _LOAD_ERROR
     if _MODEL is not None:
@@ -48,9 +55,9 @@ def _get_model():
         try:
             from faster_whisper import WhisperModel
             try:
-                _MODEL = WhisperModel("tiny.en", device="cpu", compute_type="int8", local_files_only=True)
+                _MODEL = WhisperModel(_MODEL_NAME, device="cpu", compute_type="int8", local_files_only=True)
             except Exception:
-                _MODEL = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+                _MODEL = WhisperModel(_MODEL_NAME, device="cpu", compute_type="int8")
             _LOAD_ERROR = None
             return _MODEL
         except Exception as exc:
@@ -164,11 +171,12 @@ def transcribe_bytes(raw: bytes) -> dict[str, Any]:
         segments, _info = model.transcribe(
             source,
             language="en",
-            beam_size=1,
+            beam_size=3,
             best_of=1,
             vad_filter=False,
-            condition_on_previous_text=False,
-            no_speech_threshold=0.75,
+            condition_on_previous_text=True,
+            initial_prompt=_INITIAL_PROMPT,
+            no_speech_threshold=0.72,
         )
         parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
 
@@ -188,7 +196,7 @@ def status() -> dict[str, Any]:
         "available": avail,
         "loaded": _MODEL is not None,
         "engine": "faster-whisper" if avail else "none",
-        "model": "tiny.en",
+        "model": _MODEL_NAME,
         "offline": True,
         "error": _LOAD_ERROR,
     }

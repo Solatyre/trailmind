@@ -181,7 +181,7 @@ function createBrowserRecognizer({ continuous = false, onInterim, onFinal, onEnd
  * Automatically falls back to browser SpeechRecognition if local Whisper isn't available.
  * stop() returns a Promise that flushes the final spoken audio chunk before resolving.
  */
-export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd, onError, onLevels, onTone } = {}) {
+export function createRecognizer({ continuous = false, onInterim, onFinal, onReplace, onEnd, onError, onLevels, onTone } = {}) {
   if (!HAS_GUM) {
     return createBrowserRecognizer({ continuous, onInterim, onFinal, onEnd, onError });
   }
@@ -198,6 +198,7 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd
   let fallbackRec = null;
 
   let chunks = [];
+  let allChunks = []; // Full unchopped recording so final pass has 100% full-sentence context!
   let sampleRate = 48000;
   let hasVoiceInChunk = false;
   let chunkStartAt = 0;
@@ -206,33 +207,44 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd
   let autoStopping = false;
 
   const SILENCE_RMS = 0.0025;
-  const PAUSE_FLUSH_MS = continuous ? 1250 : 1350;
-  const MAX_CHUNK_MS = continuous ? 5500 : 9500;
-  const MIN_VOICE_MS = 350;
-  const MAX_BUFFERED_CHUNKS = 220; // ~18s safety cap, NEVER drop spoken audio on quiet mics!
+  const PAUSE_FLUSH_MS = continuous ? 1750 : 1350;
+  const MIN_VOICE_MS = 450;
+  const MAX_BUFFERED_CHUNKS = 750; // ~60s full recording cap
 
-  function queueFlush({ force = false } = {}) {
-    if (!chunks.length) return inflight;
-    if (!force && !hasVoiceInChunk) {
+  function queueFlush({ force = false, full = false } = {}) {
+    const src = full ? allChunks : chunks;
+    if (!src.length) return inflight;
+    if (!force && !full && !hasVoiceInChunk) {
       chunks = [];
       chunkStartAt = performance.now();
       return inflight;
     }
-    const batch = chunks;
+    const batch = src.slice();
     const rate = sampleRate;
-    chunks = [];
-    hasVoiceInChunk = false;
-    chunkStartAt = performance.now();
+    if (!full) {
+      chunks = [];
+      hasVoiceInChunk = false;
+      chunkStartAt = performance.now();
+    } else {
+      chunks = [];
+      allChunks = [];
+      hasVoiceInChunk = false;
+    }
 
     const blob = encodeWav16k(batch, rate);
     if (!blob || blob.size < 3000) return inflight;
 
     inflight = inflight.then(async () => {
-      if (onInterim) onInterim('Transcribing locally…');
+      if (onInterim) onInterim(full ? 'Refining full transcript locally…' : 'Transcribing locally…');
       try {
         const res = await transcribeWav(blob);
-        if (res.text && onFinal) onFinal(res.text, res.voice_stress);
-        else if (running && !paused && onInterim) onInterim('');
+        if (full && onReplace) {
+          if (res.text) onReplace(res.text, res.voice_stress);
+        } else if (res.text && onFinal) {
+          onFinal(res.text, res.voice_stress);
+        } else if (running && !paused && onInterim) {
+          onInterim('');
+        }
       } catch (err) {
         if (err && (err.status === 503 || err.status === 404)) {
           localSttAvailable = false;
@@ -318,6 +330,7 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd
     chunkStartAt = performance.now();
     lastVoiceAt = 0;
     chunks = [];
+    allChunks = [];
     hasVoiceInChunk = false;
 
     processor.onaudioprocess = (ev) => {
@@ -328,9 +341,11 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd
       const rms = Math.sqrt(sum / input.length);
       const now = performance.now();
 
-      // Keep ALL recorded audio so quiet laptop mics are NEVER discarded!
-      chunks.push(new Float32Array(input));
-      if (chunks.length > MAX_BUFFERED_CHUNKS) chunks.shift();
+      const copy = new Float32Array(input);
+      chunks.push(copy);
+      allChunks.push(copy);
+      if (chunks.length > 260) chunks.shift();
+      if (allChunks.length > MAX_BUFFERED_CHUNKS) allChunks.shift();
 
       if (rms >= SILENCE_RMS) {
         if (!hasVoiceInChunk) {
@@ -341,10 +356,11 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd
         lastVoiceAt = now;
       }
 
+      // Only flush live preview on genuine natural pauses — NEVER hard-chop mid-sentence!
       if (hasVoiceInChunk) {
         const spokeMs = now - chunkStartAt;
         const quietMs = now - lastVoiceAt;
-        if ((quietMs >= PAUSE_FLUSH_MS && spokeMs >= MIN_VOICE_MS) || spokeMs >= MAX_CHUNK_MS) {
+        if (quietMs >= PAUSE_FLUSH_MS && spokeMs >= MIN_VOICE_MS) {
           if (!continuous && !autoStopping) {
             autoStopping = true;
             apiObj.stop();
@@ -432,8 +448,12 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd
       if (!running && !stream) return;
       running = false;
       cleanupAudio();
-      // Always flush whatever the user spoke right before tapping Stop!
-      await queueFlush({ force: true });
+      // Full-pass transcription on the complete unchopped recording when onReplace is provided!
+      if (onReplace && allChunks.length) {
+        await queueFlush({ force: true, full: true });
+      } else {
+        await queueFlush({ force: true, full: false });
+      }
       if (onEnd) onEnd();
     },
     get running() { return running; },

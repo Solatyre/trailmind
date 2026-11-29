@@ -394,6 +394,14 @@ function startMic() {
           homeMascot.react(/\?/.test(t) ? 'perk' : 'nod');
         }
       },
+      onReplace: (fullText, voiceStress) => {
+        if (!fullText) return;
+        cur.text = fullText;
+        cap.textContent = `“${fullText}”`;
+        if (voiceStress && typeof voiceStress.score === 'number' && voiceStress.score > cur.peakVoiceStress) {
+          cur.peakVoiceStress = voiceStress.score;
+        }
+      },
       onError: (code, msg) => {
         if (code === 'not-allowed' || code === 'service-not-allowed') {
           toast('Microphone permission was blocked — allow mic access in your browser, or use Write Instead.', { tone: 'info' });
