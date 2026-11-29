@@ -1,5 +1,5 @@
 // Offline-first PWA Service Worker for TrailMind. Zero external network requests.
-const CACHE = 'trailmind-shell-v6';
+const CACHE = 'trailmind-shell-v7';
 const SHELL = [
   './',
   './index.html',

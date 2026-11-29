@@ -30,15 +30,53 @@ export function voiceSupport() {
   };
 }
 
-/** Speak text; resolves when finished (or immediately if unsupported). */
+let preferredVoice = null;
+
+function pickWarmVoice() {
+  if (!voiceSupport().tts) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (!voices.length) return null;
+  // Rank natural/neural UK & warm conversational voices ahead of robotic legacy SAPI voices
+  const score = (v) => {
+    const n = (v.name || '').toLowerCase();
+    const l = (v.lang || '').toLowerCase();
+    let s = 0;
+    if (l.startsWith('en-gb')) s += 40;
+    else if (l.startsWith('en')) s += 20;
+    else return -100;
+    if (/natural|neural|online/.test(n)) s += 100;
+    if (/sonia|libby|maisie|ryan|aria|jenny|samantha|karen|serena|martha|daniel/.test(n)) s += 45;
+    if (/google uk english/.test(n)) s += 60;
+    if (/google us english/.test(n)) s += 35;
+    if (/hazel|susan|george/.test(n)) s += 10;
+    if (/david|zira|mark/.test(n)) s -= 10;
+    return s;
+  };
+  const ranked = [...voices].sort((a, b) => score(b) - score(a));
+  preferredVoice = ranked[0] || null;
+  return preferredVoice;
+}
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  window.speechSynthesis.onvoiceschanged = () => { preferredVoice = null; pickWarmVoice(); };
+}
+
+/** Speak text with the warmest natural voice available; resolves when finished. */
 export function speak(text) {
   return new Promise((resolve) => {
     if (!voiceSupport().tts || !text) return resolve(false);
     try {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
-      u.rate = 0.95;
-      u.lang = document.documentElement.lang || 'en-GB';
+      const voice = preferredVoice || pickWarmVoice();
+      if (voice) {
+        u.voice = voice;
+        u.lang = voice.lang || 'en-GB';
+      } else {
+        u.lang = document.documentElement.lang || 'en-GB';
+      }
+      u.rate = 0.98;
+      u.pitch = 1.03;
       let done = false;
       const fin = (ok) => { if (!done) { done = true; resolve(ok); } };
       u.onend = () => fin(true);
