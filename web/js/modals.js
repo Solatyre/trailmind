@@ -278,8 +278,8 @@ export function createWardrobe(dlg, actions) {
     const dumps = (state.companion && state.companion.dumps) || 0;
 
     const TABS = [
+      { key: 'bags', label: 'Outfits', slot: 'bag' },
       { key: 'hats', label: 'Hats', slot: 'hat' },
-      { key: 'bags', label: 'Bags', slot: 'bag' },
       { key: 'glasses', label: 'Glasses', slot: 'glasses' },
       { key: 'colors', label: 'Colors', slot: 'color' },
     ];

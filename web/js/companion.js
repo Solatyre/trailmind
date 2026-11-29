@@ -137,6 +137,13 @@ function hatArt(id) {
       shape('rect', { x: 42, y: 60, width: 116, height: 17, rx: 8.5, fill: '#E8832A' }),
       shape('circle', { cx: 100, cy: 14, r: 9, fill: '#E8832A' }),
     );
+  } else if (id === 'meadow-cap') { // Cream & forest camp cap
+    g.append(
+      shape('path', { d: 'M50 68 Q52 24 100 24 Q148 24 150 68 Z', fill: '#F5EFE2' }),
+      shape('path', { d: 'M44 66 Q100 56 170 70 Q138 78 44 66 Z', fill: '#2F6B4F' }),
+      shape('circle', { cx: 100, cy: 48, r: 9, fill: '#2F6B4F' }),
+      s('path', { d: 'M96 49 L100 42 L104 49 Z', fill: '#F5EFE2' }),
+    );
   } else if (id === 'trail-cap') { // Olive hiker cap with curved brim
     g.append(
       shape('path', { d: 'M50 68 Q52 24 100 24 Q148 24 150 68 Z', fill: '#5B7C59' }),
@@ -171,7 +178,7 @@ function hatArt(id) {
 function glassesArt(id) {
   if (!id) return null;
   const g = s('g', { class: 'm-glasses' });
-  if (id === 'round-specs') {
+  if (id === 'round-specs' || id === 'starter-specs') {
     g.append(
       shape('circle', { cx: 76, cy: 104, r: 16, fill: 'rgba(201,220,247,0.28)' }),
       shape('circle', { cx: 124, cy: 104, r: 16, fill: 'rgba(201,220,247,0.28)' }),
@@ -210,6 +217,27 @@ function lantern() {
     shape('rect', { x: 12, y: 133, width: 24, height: 8, rx: 3, fill: '#5C4636' }),
     shape('rect', { x: 14, y: 140, width: 20, height: 25, rx: 5, fill: '#F7C548' }),
     s('rect', { x: 20, y: 145, width: 8, height: 14, rx: 4, fill: '#FFF6D6' }),
+  );
+}
+
+function hoodieArt() {
+  return s('g', { class: 'm-hoodie' },
+    shape('path', { d: 'M36 132 Q100 154 164 132 Q170 176 146 188 L54 188 Q30 176 36 132 Z', fill: '#4E8272' }),
+    shape('rect', { x: 74, y: 158, width: 52, height: 22, rx: 9, fill: '#3E6B5D' }),
+    s('path', { d: 'M86 142 L84 164 M114 142 L116 164', stroke: '#FAF3E6', 'stroke-width': 3.2, 'stroke-linecap': 'round' }),
+    s('circle', { cx: 84, cy: 165, r: 3, fill: '#FAF3E6' }),
+    s('circle', { cx: 116, cy: 165, r: 3, fill: '#FAF3E6' }),
+  );
+}
+
+function raincoatArt() {
+  return s('g', { class: 'm-raincoat' },
+    shape('path', { d: 'M34 130 Q100 150 166 130 Q173 178 148 190 L52 190 Q27 178 34 130 Z', fill: '#F2B84B' }),
+    line('M100 144 L100 188', { 'stroke-width': 3 }),
+    s('circle', { cx: 92, cy: 156, r: 3.2, fill: '#5C4636' }),
+    s('circle', { cx: 92, cy: 170, r: 3.2, fill: '#5C4636' }),
+    shape('path', { d: 'M62 132 Q80 148 98 140 L84 128 Z', fill: '#E5A332' }),
+    shape('path', { d: 'M138 132 Q120 148 102 140 L116 128 Z', fill: '#E5A332' }),
   );
 }
 
@@ -304,7 +332,9 @@ export function mascot(opts = {}) {
     line('M91 126 Q95.5 131 100 126 Q104.5 131 109 126', { class: 'm-mouth', 'stroke-width': 2.6 }),
     s('ellipse', { class: 'm-mouth-open', cx: 100, cy: 129, rx: 5, ry: 4.5, fill: INK }),
   );
-  if (o.outfit === 'explorer-scarf') body.append(scarf());
+  if (bag === 'cozy-hoodie' || bag === 'fleece-hoodie') body.append(hoodieArt());
+  if (bag === 'trail-raincoat' || bag === 'rain-jacket') body.append(raincoatArt());
+  if (bag === 'cozy-scarf' || o.outfit === 'explorer-scarf') body.append(scarf());
   // Arms.
   body.append(
     shape('ellipse', { class: 'm-arm m-arm-left', cx: 34, cy: 144, rx: 12, ry: 17, fill: fur, transform: 'rotate(18 34 144)' }),
@@ -350,6 +380,7 @@ export function mascot(opts = {}) {
 export function createMascot(host, opts = {}) {
   let cur = { ...opts };
   let el = mascot(cur);
+  let cueTimer = 0;
   host.appendChild(el);
   return {
     get el() { return el; },
@@ -361,7 +392,21 @@ export function createMascot(host, opts = {}) {
       if (!cur.decorative) el.setAttribute('aria-label', cur.label || `Trail buddy, ${state}`);
       if (state !== 'listening') {
         el.querySelectorAll('.m-bar').forEach((b) => { b.style.animation = ''; b.style.transform = ''; });
+        host.dataset.tone = '';
       }
+    },
+    react(cue) {
+      if (!cue) return;
+      clearTimeout(cueTimer);
+      el.classList.remove('react-nod', 'react-perk', 'react-empathy', 'react-bounce');
+      void el.getBoundingClientRect(); // restart CSS keyframe cleanly
+      el.classList.add(`react-${cue}`);
+      host.dataset.tone = cue === 'empathy' ? 'empathy' : (cue === 'perk' || cue === 'bounce' ? 'lively' : 'warm');
+      const dur = cue === 'empathy' ? 1600 : cue === 'perk' ? 950 : 720;
+      cueTimer = setTimeout(() => {
+        el.classList.remove(`react-${cue}`);
+        if (cur.state !== 'listening') host.dataset.tone = '';
+      }, dur);
     },
     setLevels(levels) {
       const bars = el.querySelectorAll('.m-bar');

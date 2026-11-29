@@ -334,12 +334,16 @@ async function runDemo(key) {
   for (let i = 0; i < phrases.length; i++) {
     while (cur.paused && !cur.aborted) await sleep(120);
     if (cur.aborted) return;
-    cur.text = (cur.text ? cur.text + ' ' : '') + phrases[i];
-    cap.textContent = `“${phrases[i]}”`;
+    const p = phrases[i];
+    cur.text = (cur.text ? cur.text + ' ' : '') + p;
+    cap.textContent = `“${p}”`;
+    if (/\?/.test(p)) homeMascot.react('perk');
+    else if (/\b(panic|panicking|overwhelm|behind|stressed|too much|urgent|forgot|clash)\b/i.test(p)) homeMascot.react('empathy');
+    else homeMascot.react('nod');
     if (i < ghostList.length) {
       addGhost(ghostList[i], cur.ghosts++);
     }
-    await sleep(fast ? 90 : 380);
+    await sleep(fast ? 90 : 480);
   }
 
   if (cur.aborted) return;
@@ -366,6 +370,7 @@ function startMic() {
     const rec = createRecognizer({
       continuous: true,
       onLevels: (bars) => { if (!cur.paused) homeMascot.setLevels(bars); },
+      onTone: ({ cue }) => { if (!cur.paused && cue) homeMascot.react(cue); },
       onInterim: (t) => {
         if (cur.paused) return;
         if (t) cap.textContent = t === 'Hearing you…' || t === 'Transcribing locally…' ? t : `“${t}”`;
@@ -378,8 +383,15 @@ function startMic() {
         if (voiceStress && typeof voiceStress.score === 'number') {
           if (voiceStress.score > cur.peakVoiceStress) cur.peakVoiceStress = voiceStress.score;
           if (voiceStress.score >= 55) {
+            homeMascot.react('empathy');
             $('#home-sub').textContent = `Voice sounds a bit rushed (${voiceStress.wpm ? `${voiceStress.wpm} wpm` : 'elevated pace'}) — I'll put urgent items first.`;
+          } else if (/\?/.test(t)) {
+            homeMascot.react('perk');
+          } else {
+            homeMascot.react('nod');
           }
+        } else {
+          homeMascot.react(/\?/.test(t) ? 'perk' : 'nod');
         }
       },
       onError: (code, msg) => {
@@ -575,6 +587,14 @@ function wireTopbar() {
 // ---------------------------------------------------------------- boot
 async function boot() {
   homeMascot = createMascot($('#home-mascot'), look({ state: 'idle', size: 204, label: 'Trail buddy ready to listen' }));
+  const hmSlot = $('#home-mascot');
+  hmSlot.classList.add('mascot-interactive');
+  hmSlot.title = 'Click to change outfit';
+  hmSlot.addEventListener('click', () => {
+    if (session) return;
+    homeMascot.react('bounce');
+    setTimeout(() => modals.wardrobe.open('bags'), 180);
+  });
   mindmap = createMindmap($('#mm-viewport'), {
     onSelect: (node) => {
       if (node.taskId) {

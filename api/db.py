@@ -46,10 +46,15 @@ SLOT_CATEGORY = {"hat": "hats", "bag": "bags", "glasses": "glasses", "color": "c
 CATEGORY_SLOT = {v: k for k, v in SLOT_CATEGORY.items()}
 EXTRA_ITEMS: List[dict] = [
     {"id": "trail-beanie", "slot": "hat", "name": "Trail Beanie", "unlock_at_dumps": 0},
+    {"id": "meadow-cap", "slot": "hat", "name": "Meadow Cap", "unlock_at_dumps": 0},
     {"id": "mug-hat", "slot": "hat", "name": "Mug Hat", "unlock_at_dumps": 3},
     {"id": "orange-pack", "slot": "bag", "name": "Orange Pack", "unlock_at_dumps": 0},
+    {"id": "cozy-hoodie", "slot": "bag", "name": "Cozy Hoodie", "unlock_at_dumps": 0},
+    {"id": "trail-raincoat", "slot": "bag", "name": "Trail Raincoat", "unlock_at_dumps": 0},
+    {"id": "cozy-scarf", "slot": "bag", "name": "Explorer Scarf", "unlock_at_dumps": 0},
     {"id": "camp-lantern", "slot": "bag", "name": "Camp Lantern", "unlock_at_dumps": 3},
     {"id": "day-pack", "slot": "bag", "name": "Day Pack", "unlock_at_dumps": 5},
+    {"id": "starter-specs", "slot": "glasses", "name": "Round Glasses", "unlock_at_dumps": 0},
     {"id": "trail-shades", "slot": "glasses", "name": "Trail Shades", "unlock_at_dumps": 5},
     {"id": "cozy-headphones", "slot": "glasses", "name": "Cozy Headphones", "unlock_at_dumps": 7},
 ]

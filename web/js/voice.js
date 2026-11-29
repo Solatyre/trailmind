@@ -181,7 +181,7 @@ function createBrowserRecognizer({ continuous = false, onInterim, onFinal, onEnd
  * Automatically falls back to browser SpeechRecognition if local Whisper isn't available.
  * stop() returns a Promise that flushes the final spoken audio chunk before resolving.
  */
-export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd, onError, onLevels } = {}) {
+export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd, onError, onLevels, onTone } = {}) {
   if (!HAS_GUM) {
     return createBrowserRecognizer({ continuous, onInterim, onFinal, onEnd, onError });
   }
@@ -356,20 +356,47 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onEnd
     };
 
     const freq = new Uint8Array(analyser.frequencyBinCount);
+    let wasSpeaking = false;
+    let spokeStartedAt = 0;
+    let lastCueAt = 0;
     const tickLevels = () => {
       if (!running || !analyser) return;
-      if (!paused && onLevels) {
+      if (!paused) {
         analyser.getByteFrequencyData(freq);
-        // Boost sensitivity slightly so quiet laptop mics animate the coral bars visibly
         const boost = (v) => Math.min(1, Math.pow(Math.max(0, v), 0.65));
-        const bars = [
-          boost((freq[1] + freq[2]) / 420),
-          boost((freq[3] + freq[4]) / 420),
-          boost((freq[5] + freq[6] + freq[7]) / 630),
-          boost((freq[8] + freq[9]) / 420),
-          boost((freq[10] + freq[12]) / 420),
-        ];
-        onLevels(bars);
+        const b0 = (freq[1] + freq[2]) / 420;
+        const b1 = (freq[3] + freq[4]) / 420;
+        const b2 = (freq[5] + freq[6] + freq[7]) / 630;
+        const b3 = (freq[8] + freq[9]) / 420;
+        const b4 = (freq[10] + freq[12]) / 420;
+        const bars = [boost(b0), boost(b1), boost(b2), boost(b3), boost(b4)];
+        if (onLevels) onLevels(bars);
+
+        // Live tonality reactions: head nods on phrase pauses, ear perks on bright/rising tone, empathy on intense tone
+        if (onTone) {
+          const energy = (b0 + b1 + b2 + b3 + b4) / 5;
+          const brightness = (b3 + b4) / (b0 + b1 + 0.08);
+          const now = performance.now();
+          const speakingNow = energy > 0.14;
+          if (speakingNow && !wasSpeaking) {
+            wasSpeaking = true;
+            spokeStartedAt = now;
+          } else if (!speakingNow && wasSpeaking) {
+            wasSpeaking = false;
+            if (now - spokeStartedAt > 420 && now - lastCueAt > 950) {
+              lastCueAt = now;
+              onTone({ cue: 'nod', energy, pitch: brightness });
+            }
+          } else if (speakingNow && now - lastCueAt > 1400) {
+            if (energy > 0.56) {
+              lastCueAt = now;
+              onTone({ cue: 'empathy', energy, pitch: brightness });
+            } else if (brightness > 0.92 && energy > 0.22) {
+              lastCueAt = now;
+              onTone({ cue: 'perk', energy, pitch: brightness });
+            }
+          }
+        }
       }
       raf = requestAnimationFrame(tickLevels);
     };
