@@ -1,0 +1,18 @@
+{
+  "name": "TrailMind — Calm Off-Grid Voice Companion",
+  "short_name": "TrailMind",
+  "description": "Zero-cloud voice brain dump, mind-map, conflict radar, and ADHD-friendly focus companion.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#FAF7F2",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

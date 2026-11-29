@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#FAF7F2">
+  <title>TrailMind · your calm off-grid desk</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./css/app.css">
+  <script type="module" src="./js/app.js"></script>
+</head>
+<body data-stream="idle" data-screen="boot">
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <!-- Shared top bar: contextual controls are shown per screen via data-ctx. -->
+  <header class="topbar" id="topbar" hidden>
+    <div class="tb-left">
+      <span class="brand" data-ctx="workspace" hidden>TrailMind</span>
+      <button type="button" class="pill pill-sage" id="offgrid-pill" aria-haspopup="dialog" title="Inspect live off-grid privacy proof">
+        <span class="g" aria-hidden="true">✈</span><span class="lbl">Off-Grid · 0 KB Sent</span>
+      </button>
+    </div>
+    <div class="tb-right" role="toolbar" aria-label="Desk tools">
+      <button type="button" class="pill pill-ghost" id="btn-demo" data-ctx="home" aria-describedby="demo-hint">
+        <span class="g" aria-hidden="true">▶</span><span class="lbl lbl-compact">Demo / Sample Voice</span>
+      </button>
+      <button type="button" class="pill pill-dark" id="btn-newdump" data-ctx="workspace" hidden>
+        <span class="g" aria-hidden="true">🎙️</span><span class="lbl lbl-compact">New Dump</span>
+      </button>
+      <button type="button" class="pill pill-ghost" id="btn-qr" data-testid="qr-open" data-ctx="workspace" aria-haspopup="dialog" hidden>
+        <span class="g" aria-hidden="true">✈</span><span class="lbl lbl-compact">Send to Phone</span>
+      </button>
+      <button type="button" class="pill pill-ghost" id="btn-destress" data-testid="destress-toggle" data-ctx="workspace" aria-haspopup="dialog" hidden>
+        <span class="g" aria-hidden="true">☾</span><span class="lbl lbl-compact">De-Stress</span>
+      </button>
+      <button type="button" class="icon-btn" id="btn-vault" aria-haspopup="dialog" aria-label="Open memory vault" title="Memory vault"></button>
+      <button type="button" class="icon-btn" id="btn-wardrobe" data-testid="wardrobe-open" aria-haspopup="dialog" aria-label="Open wardrobe" title="Wardrobe"></button>
+      <button type="button" class="icon-btn" id="btn-dyslexia" data-testid="dyslexia-toggle" aria-pressed="false" aria-label="Dyslexia-friendly spacing" title="Dyslexia-friendly spacing"></button>
+    </div>
+  </header>
+
+  <div id="banner-host" class="banner-host" aria-live="polite"></div>
+
+  <main id="main" tabindex="-1">
+    <!-- Screen 1: calm loading + onboarding -->
+    <section class="screen screen-onboard" data-screen="onboard" aria-labelledby="ob-title" hidden>
+      <div class="ob-step" id="ob-a">
+        <div class="ob-mascot" id="ob-a-mascot"></div>
+        <p class="ob-lead" id="ob-a-text">Setting up your quiet desk...</p>
+        <div class="progress" role="progressbar" aria-label="Setting up" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="ob-progress">
+          <span class="progress-fill" id="ob-progress-fill"></span>
+        </div>
+      </div>
+      <div class="ob-step" id="ob-b" hidden>
+        <div class="ob-mascot" id="ob-b-mascot"></div>
+        <h1 class="ob-title" id="ob-title" tabindex="-1" data-autofocus>All packed &amp; off-grid</h1>
+        <p class="ob-sub">Pick a colour for your trail buddy. Everything stays on this device.</p>
+        <div class="swatches" role="radiogroup" aria-label="Buddy colour" id="ob-swatches"></div>
+        <button type="button" class="pill pill-dark pill-lg" id="ob-open"><span class="g" aria-hidden="true">✓</span><span class="lbl">Open My Desk</span></button>
+      </div>
+    </section>
+
+    <!-- Screen 2: calm capture home -->
+    <section class="screen screen-home" data-screen="home" aria-labelledby="home-title" hidden>
+      <div class="home-under">
+        <p class="reward-pill" id="reward-pill">Brain dumps unlock new outfits</p>
+        <div class="demo-strip" role="group" aria-label="Sample voices" id="demo-strip">
+          <span class="demo-strip-label" id="demo-hint">Try a sample:</span>
+        </div>
+      </div>
+
+      <div class="stage" id="home-stage">
+        <svg class="ghost-lines" id="ghost-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg>
+        <div class="ghosts" id="ghosts" aria-hidden="true"></div>
+        <div class="stage-center">
+          <span class="pill pill-coral-soft pill-static" id="demo-badge" hidden><span class="g" aria-hidden="true">▶</span> Demo / Sample Voice</span>
+          <div class="mascot-slot" id="home-mascot"></div>
+          <h1 class="stage-title" id="home-title" tabindex="-1" data-autofocus>Ready when you are</h1>
+          <p class="stage-sub" id="home-sub">Tap the mic and ramble. I'll quietly sort it into a plan.</p>
+          <p class="live-caption" id="home-caption" aria-live="polite"></p>
+          <div class="stage-controls" id="stage-controls" hidden>
+            <button type="button" class="pill pill-ghost" id="btn-pause"><span class="g" aria-hidden="true">❚❚</span><span class="lbl">Pause</span></button>
+            <button type="button" class="pill pill-dark" id="btn-stopdemo" hidden><span class="g" aria-hidden="true">✕</span><span class="lbl">Stop Demo</span></button>
+          </div>
+        </div>
+        <aside class="netlog" id="netlog" aria-label="Offline network log" hidden>
+          <p class="netlog-title">Offline network log</p>
+          <dl>
+            <div><dt>requests sent</dt><dd id="nl-req">0</dd></div>
+            <div><dt>bytes sent</dt><dd id="nl-bytes">0 KB</dd></div>
+            <div><dt>airplane mode</dt><dd>ready</dd></div>
+          </dl>
+        </aside>
+      </div>
+
+      <nav class="dock" aria-label="Capture">
+        <button type="button" class="pill pill-white dock-side" id="btn-write" aria-haspopup="dialog"><span class="g" aria-hidden="true">✎</span><span class="lbl">Write Instead</span></button>
+        <button type="button" class="mic" id="btn-mic" aria-pressed="false" aria-label="Start Brain Dump"></button>
+        <button type="button" class="pill pill-white dock-side" id="btn-walk" data-testid="hands-free-toggle" aria-pressed="false" aria-haspopup="dialog"><span class="g" aria-hidden="true">🎧</span><span class="lbl">Walk &amp; Talk</span></button>
+      </nav>
+    </section>
+
+    <!-- Screen 3: structured workspace -->
+    <section class="screen screen-workspace" data-screen="workspace" aria-labelledby="ws-title" hidden>
+      <h1 class="sr-only" id="ws-title" tabindex="-1" data-autofocus>Your structured workspace</h1>
+      <div class="ws-grid" id="ws-grid" data-tab="map">
+        <section class="panel-map" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
+          <div class="panel-head">
+            <h2 class="panel-title">Mind-map</h2>
+            <span class="pill pill-amber pill-static pill-sm" id="overlap-pill" hidden></span>
+          </div>
+          <div class="mm-viewport" id="mm-viewport"></div>
+          <div class="mm-toolbar" role="toolbar" aria-label="Mind-map tools" id="mm-toolbar"></div>
+          <div class="mm-dock" id="mm-dock">
+            <div class="mm-dock-mascot" id="mm-dock-mascot"></div>
+            <div class="followup" id="followup" aria-live="polite"></div>
+          </div>
+        </section>
+        <div class="panel-cards" id="panel-cards">
+          <section class="card card-tasks" id="card-tasks" role="tabpanel" aria-labelledby="tab-tasks"></section>
+          <section class="card card-cal" id="card-cal" role="tabpanel" aria-labelledby="tab-cal"></section>
+          <section class="card card-draft" id="card-draft" role="tabpanel" aria-labelledby="tab-drafts"></section>
+        </div>
+      </div>
+      <nav class="ws-tabs" role="tablist" aria-label="Workspace views" id="ws-tabs">
+        <button type="button" role="tab" id="tab-map" data-testid="tab-map" data-tab="map" aria-controls="panel-map" aria-selected="true">Map</button>
+        <button type="button" role="tab" id="tab-tasks" data-testid="tab-tasks" data-tab="tasks" aria-controls="card-tasks" aria-selected="false" tabindex="-1">Tasks</button>
+        <button type="button" role="tab" id="tab-cal" data-testid="tab-calendar" data-tab="cal" aria-controls="card-cal" aria-selected="false" tabindex="-1">Calendar</button>
+        <button type="button" role="tab" id="tab-drafts" data-testid="tab-drafts" data-tab="drafts" aria-controls="card-draft" aria-selected="false" tabindex="-1">Drafts</button>
+      </nav>
+    </section>
+  </main>
+
+  <!-- Write Instead -->
+  <dialog class="modal modal-sm" id="dlg-write" aria-labelledby="write-title">
+    <form method="dialog" class="modal-body" id="write-form">
+      <div class="modal-head">
+        <h2 id="write-title">Write it all down</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close">✕</button>
+      </div>
+      <label class="field-label" for="write-text">Ramble freely. Messy is perfect.</label>
+      <textarea id="write-text" rows="8" maxlength="20000" placeholder="Need to email Sam about Friday, groceries, thesis outline…"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="pill pill-ghost" data-close>Cancel</button>
+        <button type="submit" class="pill pill-dark" id="write-submit"><span class="g" aria-hidden="true">✓</span><span class="lbl">Structure Thoughts</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add node -->
+  <dialog class="modal modal-sm" id="dlg-addnode" aria-labelledby="addnode-title">
+    <form method="dialog" class="modal-body" id="addnode-form">
+      <div class="modal-head">
+        <h2 id="addnode-title">Add a node</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close">✕</button>
+      </div>
+      <label class="field-label" for="addnode-text">What should I add to today's dump?</label>
+      <input id="addnode-text" type="text" maxlength="300" autocomplete="off" placeholder="Book train to Sheffield">
+      <div class="modal-actions">
+        <button type="button" class="pill pill-ghost" data-close>Cancel</button>
+        <button type="submit" class="pill pill-dark"><span class="g" aria-hidden="true">+</span><span class="lbl">Add Node</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Screen 3E: De-Stress -->
+  <dialog class="destress" id="dlg-destress" aria-labelledby="ds-title"></dialog>
+
+  <!-- Screen 4: Wardrobe -->
+  <dialog class="modal modal-paper modal-lg" id="dlg-wardrobe" aria-labelledby="wd-title"></dialog>
+
+  <!-- Screen 5: Walk & Talk -->
+  <dialog class="walk" id="dlg-walk" aria-labelledby="walk-title"></dialog>
+
+  <!-- Screen 6: Memory Vault -->
+  <dialog class="drawer" id="dlg-vault" aria-labelledby="vault-title"></dialog>
+
+  <!-- Screen 7: Send to Phone -->
+  <dialog class="modal modal-paper" id="dlg-qr" aria-labelledby="qr-title"></dialog>
+
+  <!-- Live Off-Grid Privacy Proof -->
+  <dialog class="modal modal-paper modal-sm" id="dlg-proof" aria-labelledby="proof-title"></dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="sr-only" id="sr-live" aria-live="assertive"></div>
+  <noscript><p class="noscript">TrailMind needs JavaScript (it all runs locally, nothing is sent anywhere).</p></noscript>
+</body>
+</html>
