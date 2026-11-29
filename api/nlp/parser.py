@@ -26,6 +26,8 @@ _CLAUSE_SPLITS = [
     re.compile(rf"\s+and\s+(?=(?:{_VERB_ALT})\b)", re.I),
     re.compile(rf",\s*(?:and\s+)?(?=(?:{_VERB_ALT})\b)", re.I),
     re.compile(r",\s+(?=i(?:['’](?:m|ll|ve|d))?\s)", re.I),
+    re.compile(r",?\s+and\s+(?=i(?:['’](?:m|ll|ve|d))?\s+(?:need|have|want|must|should|got|gotta|gonna|will|'ll|'m|am)\b)", re.I),
+    re.compile(r",\s+(?=(?:dentist|doctor|gp|meeting|appointment|standup|lecture|interview|wait\s+actually|actually)\b)", re.I),
 ]
 _LEAD = re.compile(
     r"^(?:(?:okay|ok|right|so|well|um+|uh+|oh|and|also|then|actually|plus|firstly|first|finally|"
