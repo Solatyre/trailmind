@@ -427,21 +427,29 @@ export function createWalk(dlg, actions) {
 
   function stopVoice() {
     stopSpeaking();
-    if (rec) { rec.stop(); rec = null; }
+    if (rec) { const r = rec; rec = null; r.stop(); }
   }
 
   wireDialog(dlg, { onClose: () => { stopVoice(); $('#btn-walk')?.setAttribute('aria-pressed', 'false'); }, backdropClose: false });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && dlg.open) { muted = true; stopVoice(); render(); } });
 
   function startListening() {
-    if (muted) return;
+    if (muted || !dlg.open) return;
     if (rec) { rec.stop(); rec = null; }
     if (!voiceSupport().stt) return;
     rec = createRecognizer({
       continuous: true,
       onInterim: (t) => { caption = t; render(); },
       onFinal: async (t) => {
-        if (!t) return;
+        if (!t || !dlg.open || muted) return;
         if (activeGap && state.dump) {
+          // Guard against ambient room chatter accidentally overwriting a short who/when answer
+          const wordCount = t.trim().split(/\s+/).length;
+          if ((activeGap.kind === 'who' || activeGap.kind === 'when') && (wordCount > 7 || /\?/.test(t))) {
+            caption = `Heard background chatter — tap a chip or say a short answer for ${activeGap.kind}.`;
+            render();
+            return;
+          }
           caption = `“${t}”`;
           render();
           try {

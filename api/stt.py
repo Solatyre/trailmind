@@ -14,20 +14,23 @@ _MODEL: Any = None
 _LOAD_ERROR: str | None = None
 
 _HALLUCINATIONS = {
-    "thank you",
-    "thank you.",
-    "thanks for watching",
-    "thanks for watching.",
-    "you",
-    "you.",
-    "bye",
-    "bye.",
-    "subtitle",
-    "subtitles",
-    "[blank_audio]",
-    "(blank audio)",
-    "silence",
+    "thank you", "thank you.", "thanks", "thanks.",
+    "thanks for watching", "thanks for watching.",
+    "thank you for watching", "thank you for watching.",
+    "thank you very much", "thank you very much.",
+    "thank you very much for your time",
+    "see you in the next video", "i'll see you in the next video",
+    "thank you for all of your support", "please, thank you for all of your support.",
+    "you", "you.", "bye", "bye.", "goodbye", "goodbye.",
+    "subtitle", "subtitles", "[blank_audio]", "(blank audio)", "silence",
 }
+_HALLUCINATION_SUBSTRINGS = (
+    "see you in the next video",
+    "thanks for watching",
+    "thank you for watching",
+    "subscribe to",
+    "thank you for all of your support",
+)
 
 
 def is_available() -> bool:
@@ -173,15 +176,19 @@ def transcribe_bytes(raw: bytes) -> dict[str, Any]:
             language="en",
             beam_size=3,
             best_of=1,
-            vad_filter=False,
-            condition_on_previous_text=True,
+            vad_filter=duration_s >= 1.5,
+            vad_parameters=dict(min_silence_duration_ms=450, threshold=0.38),
+            condition_on_previous_text=False,
+            repetition_penalty=1.18,
+            no_repeat_ngram_size=3,
             initial_prompt=_INITIAL_PROMPT,
-            no_speech_threshold=0.72,
+            no_speech_threshold=0.65,
         )
         parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
 
     text = " ".join(parts).strip()
-    if text.lower() in _HALLUCINATIONS and rms < 0.004:
+    low = text.lower().strip(" .!?,")
+    if low in _HALLUCINATIONS or any(sub in low for sub in _HALLUCINATION_SUBSTRINGS):
         text = ""
     print(f"[STT] dur={duration_s:.2f}s rms={rms:.4f} -> {text!r}", flush=True)
     out: dict[str, Any] = {"text": text, "offline": True, "engine": "faster-whisper", "rms": round(rms, 4)}

@@ -75,13 +75,34 @@ def _clean(clause: str) -> Tuple[str, bool]:
     return c, intent
 
 
+_NOISE_PHRASES = re.compile(
+    r"^(?:"
+    r"thank(?:s|\s+you)(?:\s+(?:so\s+much|very\s+much|a\s+lot|for\s+.*))?|"
+    r"(?:hi|hey|hello)(?:\s+there)?|"
+    r"(?:all\s+right|alright|okay|ok)?[\s,]*(?:let'?s\s+go|here\s+we\s+go)|"
+    r"(?:have\s+a\s+look|check\s+this(?:\s+out)?|look\s+at\s+(?:this|that)|see\s+basically.*)|"
+    r"(?:you(?:'re|\s+are)\s+joking|i\s+can'?t\s+lie|something\s+like\s+that|never\s+mind)|"
+    r"(?:wait|hang\s+on|hold\s+on)[\s,.!?]*|"
+    r"see\s+you\s+in\s+the\s+next\s+video.*"
+    r")$",
+    re.I,
+)
+_DANGLING_END = re.compile(r"\b(?:to|and|or|but|so|because|the|a|an|my|your|our|for|with|that|which|i|we)\s*$", re.I)
+
+
 def _is_task(text: str, intent: bool) -> bool:
     if not text or not re.search(r"[A-Za-z]", text):
         return False
-    words = re.findall(r"[a-z']+", text.lower())
+    stripped = text.strip(" .!?,;:-")
+    if _NOISE_PHRASES.match(stripped):
+        return False
+    words = re.findall(r"[a-z']+", stripped.lower())
     if not words:
         return False
-    if intent and len(words) >= 1:
+    # Reject 1-word non-action stubs or dangling cut-off fragments when there's no event/deadline
+    if len(words) == 1 and not L.EVENT_NOUNS.search(text):
+        return False
+    if intent and len(words) >= 2:
         return True
     if any(w in L.VERBS for w in words[:5]):
         return True
@@ -93,6 +114,9 @@ def _is_task(text: str, intent: bool) -> bool:
 def _tidy(text: str) -> str:
     t = _TAIL.sub("", text.strip())
     t = re.sub(r"\s+", " ", t).strip(" ,;.!?-")
+    # Strip trailing cut-off prepositions/articles from interrupted speech (only if >=4 words)
+    if len(t.split()) >= 4:
+        t = _DANGLING_END.sub("", t).strip(" ,;.!?-")
     if not t:
         t = text.strip(" ,;.!?-")
     t = t[:1].upper() + t[1:]
