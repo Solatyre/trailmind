@@ -1,6 +1,7 @@
 """Plain data containers shared by the NLP engine, scheduler and DB layer."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -42,6 +43,17 @@ class T:
             "status": self.status,
             "gap_ids": list(self.gap_ids),
         }
+
+
+_BOOKING_RE = re.compile(
+    r"\b(?:book|reserve|order|arrange|schedule|organi[sz]e|sort\s+out)\b[^.]*?\bfor\b"
+    r"[^.]*?(?:\d|\b(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\b|"
+    r"\b(?:tomorrow|tonight|today|noon|midnight|next|morning|afternoon|evening)\b)", re.I)
+
+
+def is_booking(t: "T") -> bool:
+    """'Book X for <time>': the time is when the thing happens, not when the user does the task."""
+    return bool(t.when_iso) and bool(_BOOKING_RE.search(t.text or ""))
 
 
 @dataclass

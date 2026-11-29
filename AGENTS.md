@@ -16,7 +16,7 @@ Zero-cloud, local-first voice brain-dump and executive-function companion for AD
 3. No .innerHTML, outerHTML or insertAdjacentHTML with untrusted text. Use textContent, createElementNS and DOM builders.
 4. WCAG 2.2 AA: 4.5:1 contrast, visible focus, 24px minimum targets, labels, aria-live for toasts and radar, keyboard reachable everything.
 5. prefers-reduced-motion disables bounce, confetti and breathing. Dyslexia spacing toggle persisted in localStorage. 0px horizontal overflow at 320px.
-6. NLP is deterministic and offline (regex and rules, no models, no network). Same input gives same output.
+6. NLP (parsing, gaps, stress, scheduling) is deterministic and offline (regex and rules, no models, no network); same input gives same output. The single exception is optional on-device speech-to-text (faster-whisper) per SPEC v1.2: local files only, never downloads at runtime.
 7. Server: FastAPI on 127.0.0.1:8006; run.ps1 -Lan binds 0.0.0.0 and prints the LAN URL. SQLite at api/data/trailmind.sqlite3.
 8. SPEC.md is the contract. If you need a change, report it to the Lead; do not drift.
 

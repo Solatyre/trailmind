@@ -147,8 +147,22 @@ function encodeWav16k(chunks, inputRate) {
   return new Blob([buf], { type: 'audio/wav' });
 }
 
-async function transcribeWav(blob) {
-  const res = await fetch('/api/transcribe', {
+const LIVE_CONTEXT_CHARS = 600;
+const MAX_CONTEXT_CHARS = 1000;
+
+/** Build the /api/transcribe URL with SPEC v1.3 mode/context/dump_id query params. */
+export function transcribeUrl({ mode = 'final', context = '', dumpId = null } = {}) {
+  const params = new URLSearchParams();
+  params.set('mode', mode === 'live' ? 'live' : 'final');
+  const ctx = String(context || '').replace(/\s+/g, ' ').trim().slice(-MAX_CONTEXT_CHARS);
+  if (ctx) params.set('context', ctx);
+  const id = Number(dumpId);
+  if (Number.isInteger(id) && id > 0) params.set('dump_id', String(id));
+  return `/api/transcribe?${params.toString()}`;
+}
+
+async function transcribeWav(blob, query) {
+  const res = await fetch(transcribeUrl(query), {
     method: 'POST',
     headers: { 'Content-Type': 'audio/wav', Accept: 'application/json' },
     body: blob,
@@ -159,9 +173,19 @@ async function transcribeWav(blob) {
     throw err;
   }
   const data = await res.json();
+  const corrections = Array.isArray(data && data.corrections)
+    ? data.corrections
+      .filter((c) => c && typeof c === 'object')
+      .map((c) => ({ from: String(c.from ?? ''), to: String(c.to ?? ''), reason: String(c.reason ?? '') }))
+      .filter((c) => c.from || c.to)
+    : [];
   return {
     text: (data && data.text ? String(data.text) : '').trim(),
     voice_stress: (data && data.voice_stress) || null,
+    raw_text: data && typeof data.raw_text === 'string' ? data.raw_text : null,
+    corrections,
+    model: (data && data.model) || null,
+    mode: (data && data.mode) || null,
   };
 }
 
@@ -175,6 +199,11 @@ function createBrowserRecognizer({ continuous = false, onInterim, onFinal, onEnd
   let running = false;
   let paused = false;
   let lastInterim = '';
+  let stopResolvers = [];
+  const resolveStops = () => {
+    const list = stopResolvers.splice(0);
+    for (const fn of list) fn();
+  };
   rec.onresult = (ev) => {
     let interim = '';
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -191,7 +220,10 @@ function createBrowserRecognizer({ continuous = false, onInterim, onFinal, onEnd
       if (!paused && onInterim) onInterim(lastInterim);
     }
   };
-  rec.onerror = (ev) => onError && onError(ev.error || 'error');
+  rec.onerror = (ev) => {
+    if (onError) onError(ev.error || 'error');
+    resolveStops();
+  };
   rec.onend = () => {
     running = false;
     if (lastInterim && !paused && onFinal) {
@@ -199,6 +231,7 @@ function createBrowserRecognizer({ continuous = false, onInterim, onFinal, onEnd
       lastInterim = '';
       onFinal(leftover);
     }
+    resolveStops();
     if (onEnd) onEnd();
   };
   return {
@@ -206,9 +239,24 @@ function createBrowserRecognizer({ continuous = false, onInterim, onFinal, onEnd
     pause() { paused = true; },
     resume() { paused = false; },
     stop() {
+      if (!running) return Promise.resolve();
       running = false;
-      try { rec.stop(); } catch { try { rec.abort(); } catch { /* ignore */ } }
-      return Promise.resolve();
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          if (lastInterim && !paused && onFinal) {
+            const leftover = lastInterim;
+            lastInterim = '';
+            onFinal(leftover);
+          }
+          resolve();
+        }, 800);
+        stopResolvers.push(() => { clearTimeout(timer); resolve(); });
+        try { rec.stop(); } catch {
+          try { rec.abort(); } catch { /* ignore */ }
+          clearTimeout(timer);
+          resolveStops();
+        }
+      });
     },
     get running() { return running; },
   };
@@ -219,7 +267,13 @@ function createBrowserRecognizer({ continuous = false, onInterim, onFinal, onEnd
  * Automatically falls back to browser SpeechRecognition if local Whisper isn't available.
  * stop() returns a Promise that flushes the final spoken audio chunk before resolving.
  */
-export function createRecognizer({ continuous = false, onInterim, onFinal, onReplace, onEnd, onError, onLevels, onTone } = {}) {
+export function createRecognizer({ continuous = false, autoStop = !continuous, autoStopMs, onInterim, onFinal, onReplace, onEnd, onError, onLevels, onTone, onPauseThink, priorText = '', dumpId = null } = {}) {
+  // SPEC v1.3 context: text typed before recording started, plus what this recording has said so far.
+  const prior = String(priorText || '').trim();
+  const currentDumpId = () => (typeof dumpId === 'function' ? dumpId() : dumpId);
+  let spokenSoFar = '';
+  const liveContext = () => [prior, spokenSoFar].filter(Boolean).join(' ').slice(-LIVE_CONTEXT_CHARS);
+
   if (!HAS_GUM) {
     return createBrowserRecognizer({ continuous, onInterim, onFinal, onEnd, onError });
   }
@@ -236,50 +290,78 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onRep
   let fallbackRec = null;
 
   let chunks = [];
-  let allChunks = []; // Full unchopped recording so final pass has 100% full-sentence context!
+  // Current segment's full unchopped audio. Never trimmed: segment-commit bounds it instead.
+  let allChunks = [];
   let sampleRate = 48000;
   let hasVoiceInChunk = false;
   let chunkStartAt = 0;
   let lastVoiceAt = 0;
-  let inflight = Promise.resolve();
+  let firstVoiceAt = 0;
+  let lastAnyVoiceAt = 0;
+  let pauseThinkFired = false;
+  let inflight = Promise.resolve(); // live preview chain
+  let finalChain = Promise.resolve(); // segment final passes, strictly sequential
   let autoStopping = false;
+  let segIdx = 0;
+  let liveBySeg = [[]]; // live text per segment (fallback if that segment's final pass fails)
+  let committed = []; // final text per committed segment
+  let segCorrections = [];
+  let segStress = null;
 
   const SILENCE_RMS = 0.0025;
   const PAUSE_FLUSH_MS = continuous ? 1750 : 1350;
+  const PAUSE_THINK_MS = 1500;
+  const AUTO_STOP_MS = typeof autoStopMs === 'number' ? autoStopMs : PAUSE_FLUSH_MS;
   const MIN_VOICE_MS = 450;
-  const MAX_BUFFERED_CHUNKS = 750; // ~60s full recording cap
+  const SEGMENT_SOFT_SEC = 50; // after this, commit the segment at the next pause
+  const SEGMENT_HARD_SEC = 58; // hard cut if no pause arrives
+  const SEGMENT_PAUSE_MS = 500;
 
-  function queueFlush({ force = false, full = false } = {}) {
-    const src = full ? allChunks : chunks;
-    if (!src.length) return inflight;
-    if (!force && !full && !hasVoiceInChunk) {
+  const segText = (s) => (committed[s] !== undefined ? committed[s] : (liveBySeg[s] || []).join(' '));
+  function composeDraft() {
+    const parts = [];
+    for (let s = 0; s <= segIdx; s++) parts.push(segText(s));
+    return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function resetSegments() {
+    chunks = [];
+    allChunks = [];
+    hasVoiceInChunk = false;
+    segIdx = 0;
+    liveBySeg = [[]];
+    committed = [];
+    segCorrections = [];
+    segStress = null;
+  }
+
+  /** Live preview of the current short chunk (mode=live). */
+  function queueFlush({ force = false } = {}) {
+    if (!chunks.length) return inflight;
+    if (!force && !hasVoiceInChunk) {
       chunks = [];
       chunkStartAt = performance.now();
       return inflight;
     }
-    const batch = src.slice();
+    const batch = chunks.slice();
     const rate = sampleRate;
-    if (!full) {
-      chunks = [];
-      hasVoiceInChunk = false;
-      chunkStartAt = performance.now();
-    } else {
-      chunks = [];
-      allChunks = [];
-      hasVoiceInChunk = false;
-    }
+    const seg = segIdx;
+    chunks = [];
+    hasVoiceInChunk = false;
+    chunkStartAt = performance.now();
 
     const blob = encodeWav16k(batch, rate);
     if (!blob || blob.size < 3000) return inflight;
 
     inflight = inflight.then(async () => {
-      if (onInterim) onInterim(full ? 'Refining full transcript locally…' : 'Transcribing locally…');
+      if (onInterim) onInterim('Transcribing locally…');
+      // Context is read when the request is sent, so it includes every earlier live chunk.
       try {
-        const res = await transcribeWav(blob);
-        if (full && onReplace) {
-          if (res.text) onReplace(res.text, res.voice_stress);
-        } else if (res.text && onFinal) {
-          onFinal(res.text, res.voice_stress);
+        const res = await transcribeWav(blob, { mode: 'live', context: liveContext() });
+        if (res.text) {
+          (liveBySeg[seg] || (liveBySeg[seg] = [])).push(res.text);
+          spokenSoFar = (spokenSoFar ? spokenSoFar + ' ' : '') + res.text;
+          if (onFinal) onFinal(res.text, res.voice_stress);
         } else if (running && !paused && onInterim) {
           onInterim('');
         }
@@ -291,6 +373,58 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onRep
       }
     });
     return inflight;
+  }
+
+  /**
+   * Commit the current segment with a mode=final pass (context = prior + committed text).
+   * Final passes run one at a time; the draft becomes committed segments + any later live text.
+   */
+  function queueSegmentFinal({ last = false } = {}) {
+    const seg = segIdx;
+    const batch = allChunks;
+    const rate = sampleRate;
+    allChunks = [];
+    if (!last) {
+      // Live-preview the tail of this segment, then start the next segment.
+      if (hasVoiceInChunk) queueFlush({ force: true });
+      else { chunks = []; chunkStartAt = performance.now(); }
+      segIdx += 1;
+      liveBySeg[segIdx] = [];
+    }
+    const liveDone = inflight;
+    const blob = batch.length ? encodeWav16k(batch, rate) : null;
+
+    finalChain = finalChain.then(async () => {
+      let text = '';
+      if (blob && blob.size >= 3000) {
+        if (last && onInterim) onInterim('Refining full transcript locally…');
+        const context = [prior, committed.filter(Boolean).join(' ')].filter(Boolean).join(' ');
+        try {
+          const res = await transcribeWav(blob, { mode: 'final', context, dumpId: currentDumpId() });
+          text = res.text;
+          if (res.text) segCorrections = segCorrections.concat(res.corrections);
+          const vs = res.voice_stress;
+          if (vs && typeof vs.score === 'number' && (!segStress || vs.score > segStress.score)) segStress = vs;
+        } catch (err) {
+          if (err && (err.status === 503 || err.status === 404)) localSttAvailable = false;
+          if (onError) onError('stt-error', err?.message || 'Local transcription error');
+        }
+      }
+      await liveDone;
+      const liveText = (liveBySeg[seg] || []).join(' ').trim();
+      const liveWords = liveText ? liveText.split(/\s+/).length : 0;
+      const finalWords = text ? text.trim().split(/\s+/).length : 0;
+      // A failed, empty, or heavily clipped final pass keeps that segment's live text instead of losing it.
+      committed[seg] = (!text || (liveWords >= 4 && finalWords < liveWords * 0.85))
+        ? liveText
+        : text;
+      const draft = composeDraft();
+      if (draft && onReplace) {
+        spokenSoFar = draft;
+        onReplace(draft, segStress, { corrections: segCorrections.slice() });
+      }
+    });
+    return finalChain;
   }
 
   function cleanupAudio() {
@@ -367,9 +501,7 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onRep
 
     chunkStartAt = performance.now();
     lastVoiceAt = 0;
-    chunks = [];
-    allChunks = [];
-    hasVoiceInChunk = false;
+    resetSegments();
 
     processor.onaudioprocess = (ev) => {
       if (!running || paused) return;
@@ -381,9 +513,8 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onRep
 
       const copy = new Float32Array(input);
       chunks.push(copy);
-      allChunks.push(copy);
+      if (onReplace) allChunks.push(copy); // never dropped; committed in ~50s segments
       if (chunks.length > 260) chunks.shift();
-      if (allChunks.length > MAX_BUFFERED_CHUNKS) allChunks.shift();
 
       if (rms >= SILENCE_RMS) {
         if (!hasVoiceInChunk) {
@@ -391,7 +522,19 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onRep
           chunkStartAt = now;
           if (onInterim) onInterim('Hearing you…');
         }
+        if (!firstVoiceAt) firstVoiceAt = now;
+        lastAnyVoiceAt = now;
         lastVoiceAt = now;
+        if (pauseThinkFired) {
+          pauseThinkFired = false;
+          if (onPauseThink) onPauseThink(false);
+        }
+      }
+
+      // Brief thinking pause (>= 1.5s): tilt mascot head with '?' without stopping.
+      if (continuous && firstVoiceAt && !pauseThinkFired && (now - lastAnyVoiceAt) >= PAUSE_THINK_MS) {
+        pauseThinkFired = true;
+        if (onPauseThink) onPauseThink(true);
       }
 
       // Only flush live preview on genuine natural pauses — NEVER hard-chop mid-sentence!
@@ -399,12 +542,30 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onRep
         const spokeMs = now - chunkStartAt;
         const quietMs = now - lastVoiceAt;
         if (quietMs >= PAUSE_FLUSH_MS && spokeMs >= MIN_VOICE_MS) {
-          if (!continuous && !autoStopping) {
+          if (!continuous && autoStop && !autoStopping) {
             autoStopping = true;
             apiObj.stop();
           } else {
             queueFlush();
           }
+        }
+      }
+
+      // Continuous auto-stop: end recording cleanly once the user finishes speaking and pauses.
+      if (continuous && autoStop && !autoStopping && firstVoiceAt) {
+        const silentFor = now - lastAnyVoiceAt;
+        const spokeTotal = lastAnyVoiceAt - firstVoiceAt;
+        if (silentFor >= AUTO_STOP_MS && (spokeTotal >= MIN_VOICE_MS || spokenSoFar.length > 0)) {
+          autoStopping = true;
+          apiObj.stop();
+        }
+      }
+
+      // Segment-commit: at ~50s wait for a pause, hard-cut at ~58s, then final-pass that segment.
+      if (onReplace && running) {
+        const segSec = (allChunks.length * input.length) / sampleRate;
+        if (segSec >= SEGMENT_HARD_SEC || (segSec >= SEGMENT_SOFT_SEC && now - lastVoiceAt >= SEGMENT_PAUSE_MS)) {
+          queueSegmentFinal();
         }
       }
     };
@@ -463,16 +624,28 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onRep
       running = true;
       paused = false;
       autoStopping = false;
+      firstVoiceAt = 0;
+      lastAnyVoiceAt = 0;
+      pauseThinkFired = false;
+      spokenSoFar = '';
       startLocal();
     },
     pause() {
       paused = true;
+      firstVoiceAt = 0;
+      lastAnyVoiceAt = 0;
+      pauseThinkFired = false;
       if (fallbackRec) fallbackRec.pause();
       if (onLevels) onLevels(null);
       if (hasVoiceInChunk) queueFlush({ force: true });
     },
     resume() {
       paused = false;
+      chunkStartAt = performance.now();
+      lastVoiceAt = 0;
+      firstVoiceAt = 0;
+      lastAnyVoiceAt = 0;
+      pauseThinkFired = false;
       if (fallbackRec) fallbackRec.resume();
     },
     async stop() {
@@ -486,11 +659,11 @@ export function createRecognizer({ continuous = false, onInterim, onFinal, onRep
       if (!running && !stream) return;
       running = false;
       cleanupAudio();
-      // Full-pass transcription on the complete unchopped recording when onReplace is provided!
-      if (onReplace && allChunks.length) {
-        await queueFlush({ force: true, full: true });
+      // Final-pass only the remaining segment; earlier segments were committed during recording.
+      if (onReplace) {
+        await queueSegmentFinal({ last: true });
       } else {
-        await queueFlush({ force: true, full: false });
+        await queueFlush({ force: true });
       }
       if (onEnd) onEnd();
     },

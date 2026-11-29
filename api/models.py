@@ -12,6 +12,7 @@ class DumpIn(BaseModel):
     transcript: str = Field(max_length=20000)
     title: Optional[str] = Field(default=None, max_length=120)
     voice_stress: Optional[int] = Field(default=None, ge=0, le=100)
+    mode: Optional[Literal["babble", "vent"]] = None
 
     @field_validator("transcript")
     @classmethod
@@ -23,6 +24,7 @@ class DumpIn(BaseModel):
 
 class PreviewIn(BaseModel):
     transcript: str = Field(max_length=20000)
+    mode: Optional[Literal["babble", "vent"]] = None
 
 
 class AnswerIn(BaseModel):
@@ -78,3 +80,15 @@ class EquipIn(BaseModel):
     item_id: Optional[str] = None
     color: Optional[str] = None
     fur_color: Optional[str] = None
+
+
+class SttLearnIn(BaseModel):
+    text: str = Field(max_length=2000)
+    kind: Optional[Literal["topic", "people", "terms"]] = None
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("text must not be empty")
+        return v

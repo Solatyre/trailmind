@@ -4,27 +4,127 @@ import { h, s, clear, reducedMotion } from './dom.js';
 
 const ROOT = 'root';
 
-function shortLabel(text, max = 34) {
-  const t = String(text || '').trim();
-  return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t;
+function fullLabel(text) {
+  return String(text || '').trim();
 }
 
-/** Deterministic radial layout in virtual coordinates centred on (0, 0). */
-function layout(nodes, edges) {
+/**
+ * Usable panel box (CSS px) for the layout: the viewport minus the floating toolbar
+ * above and the follow-up dock below. Deterministic for a given panel size.
+ */
+function panelBox(viewport) {
+  const r = viewport.getBoundingClientRect();
+  const w = r.width || 1100;
+  const hgt = r.height || 640;
+  const narrow = w < 560;
+  let padTop = narrow ? 52 : 56;
+  let padBottom = narrow ? 70 : 120;
+  const host = viewport.parentElement;
+  if (r.height && host) {
+    const bar = host.querySelector('.mm-toolbar');
+    const dock = host.querySelector('.mm-dock');
+    const br = bar ? bar.getBoundingClientRect() : null;
+    const dr = dock ? dock.getBoundingClientRect() : null;
+    padTop = br && br.height ? Math.max(8, br.bottom - r.top + 8) : 8;
+    padBottom = dr && dr.height ? Math.max(8, r.bottom - dr.top + 8) : 8;
+    // Never let the overlays squeeze the map below a usable strip.
+    const minH = Math.min(hgt * 0.5, 160);
+    if (hgt - padTop - padBottom < minH) {
+      const over = minH - (hgt - padTop - padBottom);
+      padBottom = Math.max(8, padBottom - over);
+    }
+  }
+  return {
+    w, h: hgt, narrow,
+    padX: 10,
+    padTop,
+    padBottom,
+    hw: narrow ? 84 : 130, // half of the CSS max-width of a node
+    hh: 28, // half of a multi-line node
+  };
+}
+
+/**
+ * Deterministic radial layout in virtual coordinates centred on (0, 0).
+ * The outer ring is constrained to the panel so nodes stay visible at scale 1.
+ */
+function layout(nodes, edges, box, sizes = null) {
   const pos = new Map();
-  pos.set(ROOT, { x: 0, y: 0 });
+  const rootNode = nodes.find((n) => n.type === 'root' || n.level === 0);
+  const rootId = rootNode ? rootNode.id : ROOT;
+  pos.set(rootId, { x: 0, y: 0 });
+
+  const szOf = (id) => (sizes && sizes.get(id)) || { w: box ? box.hw * 2 : 200, h: box ? box.hh * 2 : 56 };
+  const isNested = nodes.some((n) => typeof n.level === 'number');
+  if (isNested) {
+    const lvl1 = nodes.filter((n) => n.level === 1);
+    const lvl2 = nodes.filter((n) => n.level === 2);
+    const other = nodes.filter((n) => n.id !== rootId && n.level !== 1 && n.level !== 2);
+    const n1 = Math.max(lvl1.length, 1);
+    const rootSz = szOf(rootId);
+    const avgW1 = lvl1.length ? lvl1.reduce((s, n) => s + szOf(n.id).w, 0) / lvl1.length : 160;
+    const maxH1 = lvl1.length ? Math.max(...lvl1.map((n) => szOf(n.id).h)) : 56;
+    const avgW2 = lvl2.length ? lvl2.reduce((s, n) => s + szOf(n.id).w, 0) / lvl2.length : 160;
+    const maxH2 = lvl2.length ? Math.max(...lvl2.map((n) => szOf(n.id).h)) : 56;
+
+    let r1 = Math.max(rootSz.h / 2 + maxH1 / 2 + 54, (n1 * (avgW1 * 0.72 + 24)) / (2 * Math.PI), 155);
+    let r2 = Math.max(r1 + maxH1 / 2 + maxH2 / 2 + 64, (Math.max(lvl2.length, 1) * (avgW2 * 0.68 + 18)) / (2 * Math.PI));
+    let sx = 1.28;
+    if (box) {
+      const availX = Math.max(40, box.w / 2 - box.padX - box.hw);
+      const availY = Math.max(60, (box.h - box.padTop - box.padBottom) / 2 - box.hh);
+      const fy = Math.min(1, availY / r2);
+      const rx2 = Math.min(r2 * sx, availX);
+      // Only compress down to 0.65 in initial placement; relax() + fit() handle larger trees cleanly.
+      const fyClamped = Math.max(0.65, fy);
+      r1 *= fyClamped; r2 *= fyClamped;
+      sx = Math.max(1.0, rx2 / r2);
+    }
+    const angleOf = new Map();
+    lvl1.forEach((p, i) => {
+      const a = -Math.PI / 2 + (i + 0.5) * ((2 * Math.PI) / n1);
+      angleOf.set(p.id, a);
+      pos.set(p.id, { x: Math.cos(a) * r1 * sx, y: Math.sin(a) * r1 });
+    });
+    const byParent = new Map();
+    for (const c of [...lvl2, ...other]) {
+      const pid = c.parent_id && angleOf.has(c.parent_id) ? c.parent_id : (lvl1[0] ? lvl1[0].id : rootId);
+      if (!byParent.has(pid)) byParent.set(pid, []);
+      byParent.get(pid).push(c);
+    }
+    for (const [pid, children] of byParent) {
+      const baseA = angleOf.has(pid) ? angleOf.get(pid) : -Math.PI / 2;
+      const spread = Math.min(0.95, 0.36 * Math.max(1, children.length - 1));
+      children.forEach((c, idx) => {
+        const off = children.length === 1 ? 0 : -spread / 2 + (idx / (children.length - 1)) * spread;
+        const a = baseA + off;
+        pos.set(c.id, { x: Math.cos(a) * r2 * sx, y: Math.sin(a) * r2 });
+      });
+    }
+    return pos;
+  }
+
   const primary = nodes.filter((n) => n.type === 'task' || n.type === 'idea' || n.type === 'local');
   const emotion = nodes.find((n) => n.type === 'emotion');
   const n = Math.max(primary.length, 1);
-  const r1 = Math.max(190, Math.min(380, (n * 150) / (2 * Math.PI)));
-  const r2 = r1 + 135;
+  let r1 = Math.max(190, Math.min(380, (n * 150) / (2 * Math.PI)));
+  let r2 = r1 + 135;
+  let sx = 1.25;
+  if (box) {
+    const availX = Math.max(40, box.w / 2 - box.padX - box.hw);
+    const availY = Math.max(60, (box.h - box.padTop - box.padBottom) / 2 - box.hh);
+    const fy = Math.min(1, availY / r2);
+    const rx2 = Math.min(r2 * sx, availX);
+    r1 *= fy; r2 *= fy;
+    sx = rx2 / r2;
+  }
   const angleOf = new Map();
   primary.forEach((p, i) => {
     const a = -Math.PI / 2 + (i + 0.5) * ((2 * Math.PI) / n);
     angleOf.set(p.id, a);
-    pos.set(p.id, { x: Math.cos(a) * r1 * 1.25, y: Math.sin(a) * r1 });
+    pos.set(p.id, { x: Math.cos(a) * r1 * sx, y: Math.sin(a) * r1 });
   });
-  if (emotion) pos.set(emotion.id, { x: 0, y: -Math.max(110, r1 * 0.5) });
+  if (emotion) pos.set(emotion.id, { x: 0, y: -Math.max(Math.min(110, r1 * 0.75), r1 * 0.5) });
   // Satellites (people, deadlines) sit outside the tasks they belong to.
   const sats = nodes.filter((x) => x.type === 'person' || x.type === 'deadline');
   const used = new Map();
@@ -46,7 +146,68 @@ function layout(nodes, edges) {
     used.set(key, k + 1);
     const off = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.22;
     const aa = a + (sat.type === 'deadline' ? 0.14 : -0.14) + off;
-    pos.set(sat.id, { x: Math.cos(aa) * r2 * 1.25, y: Math.sin(aa) * r2 });
+    pos.set(sat.id, { x: Math.cos(aa) * r2 * sx, y: Math.sin(aa) * r2 });
+  }
+  return pos;
+}
+
+/**
+ * Deterministic overlap relaxation: fixed node order and iteration count, no randomness.
+ * Pushes overlapping node boxes apart along the axis of least overlap and keeps every
+ * box inside the panel bounds (virtual units, centred on 0,0). The root stays put.
+ */
+function relax(pos, sizes, bounds, rootId = ROOT) {
+  const ids = [...pos.keys()];
+  const gap = 14;
+  const clampP = (id, b) => {
+    const p = pos.get(id);
+    const sz = sizes.get(id);
+    const mx = Math.max(0, b.x - sz.w / 2);
+    const my = Math.max(0, b.y - sz.h / 2);
+    p.x = Math.max(-mx, Math.min(mx, p.x));
+    p.y = Math.max(-my, Math.min(my, p.y));
+  };
+  let curBounds = { ...bounds };
+  for (const id of ids) { pos.set(id, { ...pos.get(id) }); clampP(id, curBounds); }
+  for (let pass = 0; pass < 2; pass++) {
+    let stillOverlapping = false;
+    for (let iter = 0; iter < 180; iter++) {
+      let moved = false;
+      for (let i = 0; i < ids.length; i++) {
+        for (let j = i + 1; j < ids.length; j++) {
+          const a = pos.get(ids[i]), b = pos.get(ids[j]);
+          const sa = sizes.get(ids[i]), sb = sizes.get(ids[j]);
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const ox = (sa.w + sb.w) / 2 + gap - Math.abs(dx);
+          const oy = (sa.h + sb.h) / 2 + gap - Math.abs(dy);
+          if (ox <= 0 || oy <= 0) continue;
+          moved = true;
+          const wa = ids[i] === rootId ? 0 : ids[j] === rootId ? 1 : 0.5;
+          const wb = 1 - wa;
+          // Prefer vertical separation (wide pills), unless the horizontal push is much cheaper.
+          // If the panel edge blocks that axis, push along the other one instead.
+          const sy = dy !== 0 ? Math.sign(dy) : (j % 2 ? 1 : -1);
+          const sx = dx !== 0 ? Math.sign(dx) : (j % 2 ? 1 : -1);
+          const pushY = () => { a.y -= sy * oy * wa; b.y += sy * oy * wb; };
+          const pushX = () => { a.x -= sx * ox * wa; b.x += sx * ox * wb; };
+          const before = { ax: a.x, ay: a.y, bx: b.x, by: b.y };
+          const vertical = oy <= ox * 1.6;
+          if (vertical) pushY(); else pushX();
+          clampP(ids[i], curBounds); clampP(ids[j], curBounds);
+          const stillY = (sa.h + sb.h) / 2 + gap - Math.abs(b.y - a.y);
+          const stillX = (sa.w + sb.w) / 2 + gap - Math.abs(b.x - a.x);
+          if (stillX > 0.5 && stillY > 0.5) {
+            a.x = before.ax; a.y = before.ay; b.x = before.bx; b.y = before.by;
+            if (vertical) pushX(); else pushY();
+            clampP(ids[i], curBounds); clampP(ids[j], curBounds);
+          }
+        }
+      }
+      stillOverlapping = moved;
+      if (!moved) break;
+    }
+    if (!stillOverlapping) break;
+    curBounds = { x: curBounds.x * 1.22, y: curBounds.y * 1.22 };
   }
   return pos;
 }
@@ -61,7 +222,7 @@ function curve(a, b, bend = 0.16) {
   return `M${a.x.toFixed(1)} ${a.y.toFixed(1)} Q${cx.toFixed(1)} ${cy.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
 }
 
-export function createMindmap(viewport, { onSelect } = {}) {
+export function createMindmap(viewport, { onSelect, onEdit } = {}) {
   const stage = h('div', { class: 'mm-stage' });
   const edgesSvg = s('svg', { class: 'mm-edges', width: 1, height: 1, 'aria-hidden': 'true', focusable: 'false' });
   const nodesLayer = h('div', { class: 'mm-nodes', role: 'list', 'aria-label': 'Mind-map nodes' });
@@ -74,6 +235,7 @@ export function createMindmap(viewport, { onSelect } = {}) {
   let dumpKey = null;
   let userMoved = false;
   let panMode = false;
+  let nodesMoved = false;
   const nodeEls = new Map();
   const edgeEls = [];
 
@@ -84,19 +246,61 @@ export function createMindmap(viewport, { onSelect } = {}) {
   function fit() {
     const r = viewport.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    let minX = -80, maxX = 80, minY = -30, maxY = 30;
-    for (const p of positions.values()) {
-      minX = Math.min(minX, p.x - 90); maxX = Math.max(maxX, p.x + 90);
-      minY = Math.min(minY, p.y - 26); maxY = Math.max(maxY, p.y + 26);
+    const box = panelBox(viewport);
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const [id, p] of positions) {
+      const el = nodeEls.get(id);
+      const hw = el && el.offsetWidth ? el.offsetWidth / 2 : box.hw;
+      const hh = el && el.offsetHeight ? el.offsetHeight / 2 : box.hh;
+      minX = Math.min(minX, p.x - hw); maxX = Math.max(maxX, p.x + hw);
+      minY = Math.min(minY, p.y - hh); maxY = Math.max(maxY, p.y + hh);
     }
-    const padTop = 56, padBottom = r.width < 560 ? 70 : 120;
-    const k = Math.max(0.62, Math.min(1.05, (r.width - 24) / (maxX - minX), (r.height - padTop - padBottom) / (maxY - minY)));
+    if (!Number.isFinite(minX)) { minX = -80; maxX = 80; minY = -30; maxY = 30; }
+    const availW = r.width - box.padX * 2;
+    const availH = r.height - box.padTop - box.padBottom;
+    // Containment wins over the preferred scale: every node must stay inside the panel.
+    const k = Math.max(0.3, Math.min(1.05, availW / (maxX - minX), Math.max(40, availH) / (maxY - minY)));
     view = {
       k,
       x: r.width / 2 - ((minX + maxX) / 2) * k,
-      y: padTop + (r.height - padTop - padBottom) / 2 - ((minY + maxY) / 2) * k,
+      y: box.padTop + availH / 2 - ((minY + maxY) / 2) * k,
     };
     apply();
+  }
+
+  /** Layout + overlap relaxation sized to the panel; deterministic for a given panel and font. */
+  function autoLayout() {
+    const box = panelBox(viewport);
+    viewport.classList.toggle('is-narrow', box.narrow);
+    const sizes = new Map();
+    for (const n of model.nodes) {
+      const el = nodeEls.get(n.id);
+      sizes.set(n.id, {
+        w: el && el.offsetWidth ? el.offsetWidth : box.hw * 2,
+        h: el && el.offsetHeight ? el.offsetHeight : box.hh * 2,
+      });
+    }
+    const pos = layout(model.nodes, model.edges, box, sizes);
+    const rootNode = model.nodes.find((n) => n.type === 'root' || n.level === 0);
+    const rootId = rootNode ? rootNode.id : ROOT;
+    // Crowded panels get a larger virtual canvas (fit() scales it back inside), sized so the
+    // node boxes cover at most ~48% of it.
+    const availW = box.w - box.padX * 2;
+    const availH = Math.max(60, box.h - box.padTop - box.padBottom);
+    let need = 0;
+    for (const sz of sizes.values()) need += (sz.w + 18) * (sz.h + 18);
+    const kMin = Math.max(0.36, Math.min(1, Math.sqrt((availW * availH * 0.48) / Math.max(1, need))));
+    const bounds = { x: availW / 2 / kMin, y: availH / 2 / kMin };
+    return relax(pos, sizes, bounds, rootId);
+  }
+
+  /** Re-run the deterministic layout for the current panel size (only while nothing was moved by hand). */
+  function relayout() {
+    if (!model.nodes.length || userMoved || nodesMoved) return;
+    positions = autoLayout();
+    for (const id of nodeEls.keys()) place(id);
+    refreshEdges();
+    fit();
   }
 
   function zoom(f, cx, cy) {
@@ -141,15 +345,19 @@ export function createMindmap(viewport, { onSelect } = {}) {
   }
 
   function nodeEl(n) {
+    const catCls = (n.type === 'task' || n.type === 'idea') && n.category ? ` mm-cat-${n.category}` : '';
+    const rootNode = model.nodes.find((n) => n.type === 'root' || n.level === 0);
+    const rootId = rootNode ? rootNode.id : ROOT;
     const el = h('button', {
       type: 'button',
-      class: `mm-node mm-${n.type}${n.conflict ? ' is-conflict' : ''}${n.done ? ' is-done' : ''}`,
-      'data-testid': n.id === ROOT ? 'mindmap-root' : 'mindmap-node',
+      class: `mm-node mm-${n.type}${typeof n.level === 'number' ? ` mm-lvl-${n.level}` : ''}${catCls}${n.conflict ? ' is-conflict' : ''}${n.done ? ' is-done' : ''}`,
+      'data-testid': n.id === rootId ? 'mindmap-root' : 'mindmap-node',
       'data-node': n.id,
+      'data-category': n.category || null,
       role: 'listitem',
       title: n.full || n.label,
-      'aria-label': `${n.typeLabel}: ${n.full || n.label}${n.conflict ? ' (overlaps)' : ''}${n.done ? ' (done)' : ''}. Drag or use arrow keys to move.`,
-    }, n.conflict ? h('span', { class: 'mm-warn', 'aria-hidden': 'true' }, '⚠ ') : null, n.label);
+      'aria-label': `${n.typeLabel}${n.category ? ` (${n.category})` : ''}: ${n.full || n.label}${n.conflict ? ' (overlaps)' : ''}${n.done ? ' (done)' : ''}. Drag or use arrow keys to move.${n.taskId ? ' Double-click or press Enter or F2 to edit.' : ''}`,
+    }, n.conflict ? h('span', { class: 'mm-warn', 'aria-hidden': 'true' }, '⚠ ') : null, h('span', { class: 'mm-label' }, n.label));
 
     let start = null;
     el.addEventListener('pointerdown', (ev) => {
@@ -165,6 +373,7 @@ export function createMindmap(viewport, { onSelect } = {}) {
       const dy = (ev.clientY - start.y) / view.k;
       if (!start.moved && Math.hypot(dx, dy) < 4) return;
       start.moved = true;
+      nodesMoved = true;
       el.classList.add('is-dragging');
       positions.set(n.id, { x: start.px + dx, y: start.py + dy });
       place(n.id);
@@ -181,11 +390,22 @@ export function createMindmap(viewport, { onSelect } = {}) {
       if (el.dataset.dragged) return;
       if (onSelect) onSelect(n);
     });
+    el.addEventListener('dblclick', (ev) => {
+      if (!n.taskId || !onEdit) return;
+      ev.stopPropagation();
+      onEdit(n, el);
+    });
     el.addEventListener('keydown', (ev) => {
+      if ((ev.key === 'F2' || ev.key === 'Enter') && n.taskId && onEdit) {
+        ev.preventDefault();
+        onEdit(n, el);
+        return;
+      }
       const step = ev.shiftKey ? 40 : 12;
       const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
       if (!d) return;
       ev.preventDefault();
+      nodesMoved = true;
       const p = positions.get(n.id);
       positions.set(n.id, { x: p.x + d[0], y: p.y + d[1] });
       place(n.id);
@@ -220,7 +440,11 @@ export function createMindmap(viewport, { onSelect } = {}) {
   }, { passive: false });
 
   if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(() => { if (!userMoved) fit(); }).observe(viewport);
+    const ro = new ResizeObserver(() => { if (userMoved) return; if (nodesMoved) fit(); else relayout(); });
+    ro.observe(viewport);
+    // The follow-up dock grows and shrinks with its question; keep nodes clear of it.
+    const dock = viewport.parentElement && viewport.parentElement.querySelector('.mm-dock');
+    if (dock) ro.observe(dock);
   }
 
   /** Build the graph model from a Dump. */
@@ -234,29 +458,52 @@ export function createMindmap(viewport, { onSelect } = {}) {
     }
     const byId = new Map((dump.tasks || []).map((t) => [t.id, t]));
     const typeLabel = { task: 'Task', idea: 'Idea', person: 'Person', deadline: 'When', emotion: 'Feeling', local: 'Note' };
-    const nodes = [{ id: ROOT, type: 'root', label: "Today's dump", typeLabel: 'Centre' }];
-    for (const n of (dump.mindmap && dump.mindmap.nodes) || []) {
-      const tid = /^[ti]:(\d+)$/.exec(n.id);
-      const t = tid ? byId.get(Number(tid[1])) : null;
+    const rawNodes = (dump.mindmap && dump.mindmap.nodes) || [];
+    const isNested = rawNodes.some((n) => typeof n.level === 'number');
+    const nodes = isNested ? [] : [{ id: ROOT, type: 'root', label: "Today's dump", typeLabel: 'Centre' }];
+    for (const n of rawNodes) {
+      const tid = n.task_id != null ? n.task_id : (() => { const m = /^[ti]:(\d+)$/.exec(n.id); return m ? Number(m[1]) : null; })();
+      const t = tid != null ? byId.get(Number(tid)) : null;
+      const category = n.category || (t && t.category) || null;
+      const isRoot = isNested && n.level === 0;
+      const labelText = isNested ? n.label : (t ? t.text : n.label);
       nodes.push({
-        id: n.id, type: n.type, typeLabel: typeLabel[n.type] || 'Node',
-        full: t ? t.text : n.label, label: shortLabel(t ? t.text : n.label, n.type === 'task' || n.type === 'idea' ? 30 : 22),
-        conflict: !!(t && conflictIds.has(t.id)), done: !!(t && t.status === 'done'), taskId: t ? t.id : null,
+        id: n.id,
+        type: isRoot ? 'root' : (n.type || 'task'),
+        level: n.level,
+        parent_id: n.parent_id || null,
+        typeLabel: isRoot ? 'Centre' : (typeLabel[n.type] || 'Node'),
+        category,
+        full: t ? t.text : n.label,
+        label: fullLabel(labelText),
+        conflict: !!(t && conflictIds.has(t.id)),
+        done: !!(t && t.status === 'done'),
+        taskId: t ? t.id : null,
       });
     }
-    for (const x of extra) nodes.push({ id: x.id, type: 'local', typeLabel: 'Note', label: shortLabel(x.label, 30), full: x.label });
+    for (const x of extra) nodes.push({ id: x.id, type: 'local', level: isNested ? 1 : undefined, parent_id: isNested ? (nodes[0] && nodes[0].id) : undefined, typeLabel: 'Note', label: fullLabel(x.label), full: x.label });
     const edges = [];
-    for (const n of nodes) {
-      if (n.type === 'task' || n.type === 'idea' || n.type === 'local' || n.type === 'emotion') edges.push({ from: ROOT, to: n.id, kind: 'root' });
-    }
-    for (const e of (dump.mindmap && dump.mindmap.edges) || []) {
-      if (e.kind === 'feels') continue; // keep the canvas calm: feelings hang off the centre only
-      edges.push(e);
+    if (isNested) {
+      const rawEdges = (dump.mindmap && dump.mindmap.edges) || [];
+      if (rawEdges.length) {
+        for (const e of rawEdges) edges.push(e);
+      } else {
+        for (const n of nodes) {
+          if (n.parent_id) edges.push({ from: n.parent_id, to: n.id, kind: n.level === 1 ? 'root' : 'relates' });
+        }
+      }
+    } else {
+      for (const n of nodes) {
+        if (n.type === 'task' || n.type === 'idea' || n.type === 'local' || n.type === 'emotion') edges.push({ from: ROOT, to: n.id, kind: 'root' });
+      }
+      for (const e of (dump.mindmap && dump.mindmap.edges) || []) {
+        if (e.kind === 'feels') continue; // keep the canvas calm: feelings hang off the centre only
+        edges.push(e);
+      }
     }
     model = { nodes, edges };
-    const auto = layout(nodes, edges);
-    if (fresh) { positions = auto; userMoved = false; dumpKey = key; }
-    else { for (const [id, p] of auto) if (!positions.has(id)) positions.set(id, p); }
+    if (fresh) { userMoved = false; nodesMoved = false; dumpKey = key; }
+    viewport.classList.toggle('is-narrow', panelBox(viewport).narrow);
 
     clear(nodesLayer);
     nodeEls.clear();
@@ -264,15 +511,21 @@ export function createMindmap(viewport, { onSelect } = {}) {
       const el = nodeEl(n);
       nodeEls.set(n.id, el);
       nodesLayer.appendChild(el);
-      place(n.id);
     }
+    if (!userMoved && !nodesMoved) positions = autoLayout();
+    else {
+      const auto = layout(nodes, edges, panelBox(viewport));
+      for (const [id, p] of auto) if (!positions.has(id)) positions.set(id, p);
+    }
+    for (const id of nodeEls.keys()) place(id);
     drawEdges();
-    if (fresh || !userMoved) requestAnimationFrame(fit);
+    // Re-run once the follow-up dock and toolbar have rendered so their real size is respected.
+    if (fresh || !userMoved) requestAnimationFrame(() => { if (!userMoved && !nodesMoved) relayout(); else fit(); });
   }
 
   return {
     render,
-    fit: () => { userMoved = false; fit(); },
+    fit: () => { userMoved = false; if (nodesMoved) fit(); else relayout(); },
     zoomIn: () => zoom(1.2),
     zoomOut: () => zoom(1 / 1.2),
     togglePan() { panMode = !panMode; viewport.classList.toggle('is-panmode', panMode); return panMode; },

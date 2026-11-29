@@ -52,8 +52,78 @@ SPEC v1 → v1.1, additive only:
   - Leaks: 0 external requests, 0 page errors, and the server had 0 connections off this machine.
 - The real Wi-Fi was not toggled, because the orchestrator needs the network. Do a physical Wi-Fi-off run before the pitch.
 
+## Phase 3: v1.2 alignment (Lead, 2026-11-29)
+
+Between 01:37 and 02:26, six commits by "Solatyre" added a 7-screen redesign, local Whisper speech-to-text, a PWA service worker and 4 new endpoints. The review found:
+- A clean install crashed: numpy was imported at module level but not in the requirements.
+- Speech-to-text could download a model at runtime.
+- The README named the wrong model.
+- SPEC had drifted from the code.
+- 22 of 24 E2E tests failed against the new UI.
+
+### Contract
+SPEC v1.1 → v1.2:
+- Ratifies the new endpoints and makes speech-to-text optional, lazy-imported and local-files-only, with `run.ps1 -FetchModel` as the only online step.
+- Adds the onboarding bypass (`trailmind_onboarded`), the restored readiness signal, the new tab ids and the required testids.
+- AGENTS.md rule 6 now allows on-device speech-to-text as its only exception.
+- Correction: `POST /api/dumps/{id}/tasks` returns `{task, dump}`, matching the code the UI relies on.
+
+### Dispatch
+| Round | Workers | Outcome |
+|---|---|---|
+| 5 | all 4 | nlp-backend done: lazy imports, `requirements-stt.txt`, `-FetchModel`, no runtime download. companion-ui done: readiness signal fixed, `task-check` testid, sw cache v8. qa-verify hit the 900s HTTP timeout but kept running in the background (it held port 8006 until 03:44); its test updates landed. pitch-demo failed again on Gemini workspace trust. |
+| 6 | qa-verify | Done: add-task tests updated to the corrected `{task, dump}` shape. |
+
+### Verification (Lead, own runs)
+- Clean-install check: `import api.main` succeeds with numpy and faster_whisper blocked, and the model is loaded with `local_files_only=True` only.
+- With `pwsh ./run.ps1` confirmed as the owner of :8006, `/api/stt/status` reported `available:true`, `loaded:true` (base.en, offline).
+- Full suite (`pytest tests -q`) with a fresh DB: 123 passed, 3 skipped. All E2E tests passed. The only 2 failures were the add-task tests, now fixed: non-e2e is 102 passed, 0 failed.
+- Static check: web/ has 0 external URLs and 0 innerHTML, outerHTML or insertAdjacentHTML. The service worker never caches `/api/*`.
+- Offline rehearsal at 390px, network blocked:
+
+  | Demo | Saved after | Tasks | Mindmap nodes |
+  |---|---|---|---|
+  | Peak District | 4.9s | 9 | 16 |
+  | Thesis Sprint | 6.2s | 11 | 16 |
+  | Founder Commute | 5.1s | 9 | 19 |
+
+  Auto-Resolve brought conflicts to 0, the QR rendered, there was no overflow, and there were 0 external requests, 0 page errors and 0 server connections off this machine.
+
 ### Open items
-1. pitch-demo (pitch/, README.md) is not started. The Gemini CLI needs this folder trusted, either with `GEMINI_CLI_TRUST_WORKSPACE=true` in the Swarm Control server env or by trusting it in the Gemini CLI. Then re-dispatch pitch-demo (Phase 1 task unchanged).
-2. Without a fixed clock (no X-TrailMind-Now header), "2pm" in a live demo after 14:00 resolves to tomorrow. The overlap still shows.
-3. Optional: vendor axe-core into tests/vendor so the axe test runs; make the unlock-toast E2E test independent of DB state.
-4. A real QR scan with a phone (`pwsh ./run.ps1 -Lan`) has not been tested.
+1. pitch-demo (`pitch/`, README fixes) is still blocked: the Gemini CLI needs this folder trusted (`GEMINI_CLI_TRUST_WORKSPACE=true` in the Swarm Control env, or trust it in the Gemini CLI). The README still says `tiny.en` and makes unverified claims ("Airplane Mode active", "0 B sent").
+2. Thesis Sprint now flags "Book the library study room for Tuesday at 10am" as clashing with "Supervisor meeting at 10am Tuesday". The parser treats "book X for <time>" as happening at that time. This is a judgement call, not a SPEC breach.
+3. companion-ui deviations, left in place because they're design choices:
+   - Demos replay phrase by phrase and save once, instead of calling parse-preview with growing prefixes.
+   - There is one radar bubble for the first open gap, not one per gap.
+   - Handoff import sends the whole `#h=` token.
+4. Some mindmap labels are clipped at the panel edge at 390px. The page itself doesn't overflow.
+5. Without the X-TrailMind-Now header, "2pm" said after 14:00 resolves to tomorrow.
+6. Still to do by hand: a real Wi-Fi-off run, a phone QR scan (`-Lan`), and `-FetchModel` on a clean machine. axe-core is not vendored.
+7. Delegate calls over 900s lose their report while the worker keeps running. Check that a worker has exited before running E2E.
+
+## Phase 4: context-aware speech-to-text (Lead, 2026-11-29, SPEC v1.3)
+Trigger: the user found voice input inaccurate. Each clip was decoded blind, with a fixed prompt, no memory of earlier speech, no names and no correction pass.
+
+### Built
+- **`api/stt_context.py`** (nlp-backend):
+  - Builds a vocabulary from the DB: people, titles, capitalised task words, and words learned from task edits.
+  - Builds a context prompt from preceding speech and known names.
+  - Runs a deterministic correction pass (vocab snap with a phonetic key, time phrases, scheduling homophones, titled names like "Doc to Patel" → "Dr Patel") with a common-word guard.
+- **`/api/transcribe` and models:** takes `mode`, `context` and `dump_id`, and returns `raw_text`, `corrections`, `model` and `mode`. Two passes: base.en for live chunks, small.en for the final pass (now cached via `run.ps1 -FetchModel`).
+- **Vocab learning:** a `vocab` table learns from PATCH edits, with GET/DELETE at `/api/stt/vocab`.
+- **UI** (companion-ui):
+  - Live chunks send the transcript so far as context; the final pass sends prior text and `dump_id`.
+  - The final text replaces the live draft.
+  - An accessible "Fixed N words using your context" note shows what was corrected.
+  - Long recordings are committed in ~50s segments, so no audio is dropped. Tested: a 176s recording kept all 15 sentences in order.
+- **Tests** (qa-verify): `tests/nlp/test_stt_context.py`, `tests/api/test_stt_vocab.py`, and the opt-in `tests/stt/test_accuracy.py` (`-m stt`, System.Speech clips).
+
+### Verification (Lead)
+- `pytest tests -q -m "not e2e"`: 136 passed, 3 skipped.
+- Clean-install import is OK. web/ has no external URLs and no innerHTML.
+- Accuracy suite on base.en: names 4/6 without context, 6/6 with context. With small.en on the final pass, names were 6/6 either way. Remaining errors are number formatting ("2 p.m.") and "Investor" heard as "Invest a".
+- E2E was not rerun this round because the user is testing live on :8006; worker runs on :8016 covered the UI paths.
+
+### Open
+- Real-voice accuracy still needs the user's own testing. The synthetic clips are cleaner than a real mic.
+- The "Fixed N words" note and the segment-failure fallback were not exercised with real corrections in a browser run.

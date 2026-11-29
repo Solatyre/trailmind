@@ -22,11 +22,11 @@ DEMOS = [
         "transcript": (
             "Thesis sprint week. I need to write the literature review chapter. "
             "Then fix the references. Email my supervisor Dr Patel about the draft. "
-            "Book the library study room for Tuesday at 10am. "
-            "Supervisor meeting at 10am Tuesday too, I double booked myself. "
+            "Research methods seminar at 10am Tuesday. "
+            "Supervisor meeting with Dr Patel at 10am Tuesday too, I double booked myself. "
             "Run the survey analysis. Prepare the presentation slides by Friday. "
             "Actually the presentation slides are due Wednesday, urgent! "
-            "Text about the printer ink. Submit the ethics form. Buy printer ink."
+            "Text about the lab notes. Submit the ethics form. Buy printer ink."
         ),
     },
     {

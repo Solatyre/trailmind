@@ -1,14 +1,14 @@
 // TrailMind main controller: wires all 7 calm screens to the local FastAPI backend.
 import { h, s, $, $all, clear, sleep, reducedMotion } from './dom.js';
-import { api, isMissingRoute } from './api.js';
+import { api, isMissingRoute, demoNowHeaders } from './api.js';
 import { state, setState, prefs, look } from './store.js';
 import { createMascot, COLORS, displayName } from './companion.js';
 import { icon } from './icons.js';
 import { createMindmap } from './mindmap.js';
 import { renderMapChrome, renderTasksCard, renderCalendarCard, renderDraftCard } from './views.js';
-import { createDestress, createWardrobe, createWalk, createVault, createQr, createProof } from './modals.js';
+import { createDestress, createWardrobe, createWalk, createVault, createQr, createProof, createTeach } from './modals.js';
 import { createRecognizer, voiceSupport } from './voice.js';
-import { showScreen, openDialog, closeDialog, wireDialog, toast, errorToast, unlockBanner, announce } from './ui.js';
+import { showScreen, openDialog, closeDialog, wireDialog, toast, errorToast, unlockBanner, announce, setStream, correctionsNote } from './ui.js';
 
 let homeMascot = null;
 let obAMascot = null;
@@ -16,6 +16,8 @@ let obBMascot = null;
 let mindmap = null;
 let modals = {};
 let demos = [];
+let editingNode = null;
+let captureMode = 'babble'; // 'babble' | 'vent'
 
 // Recording / demo session state
 let session = null; // { mode: 'mic'|'demo', paused, aborted, text, title, rec, ghosts }
@@ -78,8 +80,9 @@ async function loadCompanion() {
 }
 
 // ---------------------------------------------------------------- dump lifecycle
-async function applyDump(dump, { goWorkspace = true } = {}) {
+async function applyDump(dump, { goWorkspace = true, confirmSpeech = false } = {}) {
   state.dismissedGaps.clear();
+  state.confirmSpeechDumpId = confirmSpeech && dump ? dump.id : null;
   setState({ dump });
   try {
     const sched = await api.schedule(dump.id);
@@ -87,7 +90,6 @@ async function applyDump(dump, { goWorkspace = true } = {}) {
   } catch {
     setState({ schedule: { blocks: [], conflicts: 0 } });
   }
-  document.body.dataset.stream = 'saved';
   if (goWorkspace) showScreen('workspace');
   renderWorkspace();
   // Check newly unlocked rewards from dump creation.
@@ -97,6 +99,13 @@ async function applyDump(dump, { goWorkspace = true } = {}) {
     const first = unlocked[0];
     unlockBanner(displayName(first), () => modals.wardrobe.open());
   }
+  if (dump && dump.mode === 'vent') {
+    const valMsg = dump.validation || 'That sounds like a lot to carry right now.';
+    toast(valMsg, { tone: 'info', timeout: 6000 });
+    if (modals.destress) modals.destress.open(null, { ventSingleStep: true });
+  }
+  // Readiness signal: only after the save resolved and every workspace view has rendered.
+  setStream('saved');
 }
 
 async function refreshDump() {
@@ -121,18 +130,18 @@ async function openDump(id) {
   }
 }
 
-async function saveTranscript(transcript, title = null, voiceStress = null) {
+async function saveTranscript(transcript, title = null, voiceStress = null, headers = undefined, { confirmSpeech = false, mode = undefined } = {}) {
   const clean = (transcript || '').trim();
   if (!clean) {
     toast('Say or write a quick thought first.', { tone: 'info' });
     return;
   }
-  document.body.dataset.stream = 'saving';
+  setStream('saving');
   try {
-    const dump = await api.createDump(clean, title, voiceStress);
-    await applyDump(dump);
+    const dump = await api.createDump(clean, title, voiceStress, headers, mode);
+    await applyDump(dump, { confirmSpeech });
   } catch (err) {
-    document.body.dataset.stream = 'idle';
+    setStream('idle');
     errorToast(err);
   }
 }
@@ -154,13 +163,23 @@ const actions = {
   openDump,
   saveTranscript,
   refreshMascots,
-  openDestress: () => modals.destress && modals.destress.open(),
+  openDestress: (taskId = null, opts = {}) => modals.destress && modals.destress.open(taskId, opts),
   replayOnboarding: () => runOnboarding(),
   goHome() { showScreen('home'); resetCaptureUi(); },
   openAddNode() {
     const input = $('#addnode-text');
     if (input) input.value = '';
     openDialog($('#dlg-addnode'), input);
+  },
+  openEditNode(node) {
+    if (!node || !node.taskId) return;
+    editingNode = { id: node.id, taskId: node.taskId, prevText: node.full || node.label || '' };
+    const input = $('#editnode-text');
+    if (input) {
+      input.value = editingNode.prevText;
+      input.select();
+    }
+    openDialog($('#dlg-editnode'), input);
   },
 };
 
@@ -268,15 +287,18 @@ function resetCaptureUi({ keepStream = false } = {}) {
     if (session.rec) session.rec.stop();
     session = null;
   }
-  if (!keepStream) document.body.dataset.stream = 'idle';
+  if (!keepStream) setStream('idle');
   homeMascot.setState('idle');
   $('#home-title').textContent = 'Ready when you are';
-  $('#home-sub').textContent = "Tap the mic and ramble. I'll quietly sort it into a plan.";
+  $('#home-sub').textContent = "Tap the mic and ramble — lectures, errands, or thoughts. I'll quietly sort it into a plan.";
   $('#home-caption').textContent = '';
   $('#demo-badge').hidden = true;
   $('#stage-controls').hidden = true;
   $('#btn-stopdemo').hidden = true;
+  if ($('#btn-cancel')) $('#btn-cancel').hidden = true;
   $('#netlog').hidden = true;
+  if ($('#ghosts')) $('#ghosts').hidden = false;
+  if ($('#ghost-lines')) $('#ghost-lines').hidden = false;
   const mic = $('#btn-mic');
   mic.setAttribute('aria-pressed', 'false');
   mic.setAttribute('aria-label', 'Start Brain Dump');
@@ -286,26 +308,33 @@ function resetCaptureUi({ keepStream = false } = {}) {
   clearGhosts();
 }
 
-function setRecordingUi({ isDemo, paused = false }) {
+function setRecordingUi({ isDemo, paused = false, isVent = false }) {
   const mic = $('#btn-mic');
   mic.setAttribute('aria-pressed', 'true');
-  mic.setAttribute('aria-label', 'Stop Mic');
+  mic.setAttribute('aria-label', paused ? 'Resume Mic' : 'Pause Mic');
   mic.classList.toggle('is-recording', !paused);
   mic.classList.toggle('is-paused', paused);
   clear(mic);
-  mic.appendChild(icon('stop', 24));
+  mic.appendChild(icon(paused ? 'play' : 'pause', 26));
 
   $('#demo-badge').hidden = !isDemo;
   $('#stage-controls').hidden = false;
-  $('#btn-stopdemo').hidden = !isDemo;
+  $('#btn-pause').hidden = true;
+  const stopBtn = $('#btn-stopdemo');
+  stopBtn.hidden = false;
+  stopBtn.textContent = isDemo ? '✕ Stop Demo' : '■ Stop & Sort';
+  const cancelBtn = $('#btn-cancel');
+  if (cancelBtn) cancelBtn.hidden = isDemo;
   $('#netlog').hidden = !isDemo;
-  const pauseBtn = $('#btn-pause');
-  pauseBtn.textContent = paused ? '▶ Resume' : '❚❚ Pause';
 
   if (paused) {
     homeMascot.setState('paused');
     $('#home-title').textContent = 'Paused — take your time';
     $('#home-sub').textContent = 'Resume whenever you want, or stop to structure what you have.';
+  } else if (isVent) {
+    homeMascot.setState('destress');
+    $('#home-title').textContent = 'Listening quietly…';
+    $('#home-sub').textContent = 'Let it out. No tasks or pressure right now.';
   } else {
     homeMascot.setState('listening');
     $('#home-title').textContent = 'Listening… keep rambling';
@@ -323,7 +352,7 @@ async function runDemo(key) {
 
   const cur = { mode: 'demo', paused: false, aborted: false, text: '', title: demo.title, ghosts: 0 };
   session = cur;
-  document.body.dataset.stream = 'recording';
+  setStream('streaming');
   setRecordingUi({ isDemo: true, paused: false });
 
   const phrases = demo.transcript.split(/(?<=[.!?])\s+/).filter(Boolean);
@@ -348,29 +377,68 @@ async function runDemo(key) {
 
   if (cur.aborted) return;
   session = null;
-  await saveTranscript(demo.transcript, demo.title);
+  // Sample demos pin the parser clock to 08:00 today so '2pm' always means today.
+  await saveTranscript(demo.transcript, demo.title, null, demoNowHeaders());
   resetCaptureUi({ keepStream: true });
 }
 
 function startMic() {
   resetCaptureUi();
-  const cur = { mode: 'mic', paused: false, aborted: false, stopping: false, text: '', title: null, rec: null, ghosts: 0, peakVoiceStress: 0 };
+  const isVent = captureMode === 'vent';
+  const cur = { mode: 'mic', captureMode, paused: false, aborted: false, stopping: false, text: '', title: null, rec: null, ghosts: 0, peakVoiceStress: 0 };
   session = cur;
-  document.body.dataset.stream = 'recording';
-  setRecordingUi({ isDemo: false, paused: false });
+  setStream('streaming');
+  setRecordingUi({ isDemo: false, paused: false, isVent });
+  if (isVent) {
+    if ($('#ghosts')) $('#ghosts').hidden = true;
+    if ($('#ghost-lines')) $('#ghost-lines').hidden = true;
+  }
 
   const cap = $('#home-caption');
   const extractGhost = (chunk) => {
-    const words = chunk.trim().split(/\s+/).slice(0, 4).join(' ');
+    if (isVent) return;
+    const words = String(chunk || '').trim().split(/\s+/).slice(0, 4).join(' ');
     if (words && cur.ghosts < 6) addGhost(words, cur.ghosts++);
+  };
+  let ghostSeq = 0;
+  const syncGhosts = async (fallbackChunk) => {
+    if (isVent) return;
+    const text = cur.text.trim();
+    if (!text) return;
+    const seq = ++ghostSeq;
+    try {
+      const res = await api.previewText(text);
+      if (seq !== ghostSeq || cur.aborted || session !== cur) return;
+      const tasks = Array.isArray(res && res.tasks) ? res.tasks : [];
+      clearGhosts();
+      cur.ghosts = 0;
+      for (const t of tasks.slice(0, 6)) {
+        const raw = t && t.text ? String(t.text).trim() : '';
+        if (!raw) continue;
+        const lbl = raw.length > 34 ? `${raw.slice(0, 33).trimEnd()}…` : raw;
+        addGhost(lbl, cur.ghosts++);
+      }
+    } catch {
+      if (seq === ghostSeq && !cur.aborted && session === cur && fallbackChunk) {
+        extractGhost(fallbackChunk);
+      }
+    }
   };
 
   if (voiceSupport().stt) {
     cap.textContent = 'Listening locally on this device…';
+    // Text present before recording started is kept; the final pass only replaces this recording's draft.
+    const priorText = cur.text.trim();
+    correctionsNote([]);
     const rec = createRecognizer({
       continuous: true,
+      autoStop: true,
+      autoStopMs: 10000,
+      priorText,
+      dumpId: () => (state.dump ? state.dump.id : null),
       onLevels: (bars) => { if (!cur.paused) homeMascot.setLevels(bars); },
-      onTone: ({ cue }) => { if (!cur.paused && cue) homeMascot.react(cue); },
+      onTone: ({ cue }) => { if (!cur.paused && !isVent && cue) homeMascot.react(cue); },
+      onPauseThink: (thinking) => { if (thinking && !cur.paused && !isVent) homeMascot.react('think'); },
       onInterim: (t) => {
         if (cur.paused) return;
         if (t) cap.textContent = t === 'Hearing you…' || t === 'Transcribing locally…' ? t : `“${t}”`;
@@ -379,7 +447,7 @@ function startMic() {
         if (!t) return;
         cur.text = (cur.text ? cur.text + ' ' : '') + t;
         cap.textContent = `“${t}”`;
-        extractGhost(t);
+        syncGhosts(t);
         if (voiceStress && typeof voiceStress.score === 'number') {
           if (voiceStress.score > cur.peakVoiceStress) cur.peakVoiceStress = voiceStress.score;
           if (voiceStress.score >= 55) {
@@ -394,13 +462,18 @@ function startMic() {
           homeMascot.react(/\?/.test(t) ? 'perk' : 'nod');
         }
       },
-      onReplace: (fullText, voiceStress) => {
+      onReplace: (fullText, voiceStress, meta) => {
         if (!fullText) return;
-        cur.text = fullText;
+        cur.text = priorText ? `${priorText} ${fullText}` : fullText;
         cap.textContent = `“${fullText}”`;
+        syncGhosts(fullText);
         if (voiceStress && typeof voiceStress.score === 'number' && voiceStress.score > cur.peakVoiceStress) {
           cur.peakVoiceStress = voiceStress.score;
         }
+        if (meta && meta.corrections && meta.corrections.length) correctionsNote(meta.corrections);
+      },
+      onEnd: () => {
+        if (!cur.stopping && !cur.aborted) stopActiveCapture();
       },
       onError: (code, msg) => {
         if (code === 'not-allowed' || code === 'service-not-allowed') {
@@ -442,13 +515,28 @@ async function stopActiveCapture() {
   const text = cur.text.trim();
   const title = cur.title;
   const voiceStress = cur.peakVoiceStress > 0 ? cur.peakVoiceStress : null;
+  const curMode = cur.mode;
+  const curCaptureMode = cur.captureMode || 'babble';
   session = null;
   resetCaptureUi();
   if (text) {
-    await saveTranscript(text, title, voiceStress);
+    await saveTranscript(text, title, voiceStress, undefined, { confirmSpeech: curMode === 'mic' && curCaptureMode !== 'vent', mode: curCaptureMode });
   } else {
     toast('Didn’t catch any speech — speak a little closer to your mic, or use Write Instead.', { tone: 'info' });
   }
+}
+
+async function cancelActiveCapture() {
+  if (!session) return;
+  const cur = session;
+  cur.stopping = true;
+  cur.aborted = true;
+  session = null;
+  if (cur.rec) {
+    try { await cur.rec.stop(); } catch { /* ignore */ }
+  }
+  resetCaptureUi();
+  toast('Recording cancelled.', { tone: 'info' });
 }
 
 function highlightDemoStrip() {
@@ -541,6 +629,39 @@ function wireSimpleModals() {
       }
     }
   });
+
+  const dlgEdit = $('#dlg-editnode');
+  if (dlgEdit) {
+    wireDialog(dlgEdit, {
+      onClose: () => {
+        const targetId = editingNode && editingNode.id;
+        editingNode = null;
+        if (targetId) {
+          const btn = $(`[data-node="${CSS.escape(targetId)}"]`);
+          if (btn) btn.focus({ preventScroll: true });
+        }
+      },
+    });
+    $('#editnode-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const target = editingNode;
+      if (!target) { closeDialog(dlgEdit); return; }
+      const text = $('#editnode-text').value.trim();
+      if (!text) { $('#editnode-text').focus(); return; }
+      if (text === target.prevText.trim()) { closeDialog(dlgEdit); return; }
+      closeDialog(dlgEdit);
+      try {
+        await api.patchTask(target.taskId, { text });
+        await refreshDump();
+        announce('Bubble updated. TrailMind learned your correction.');
+        toast('Bubble updated — learned your wording.', { tone: 'ok' });
+        const btn = $(`[data-node="${CSS.escape(target.id)}"]`);
+        if (btn) btn.focus({ preventScroll: true });
+      } catch (err) {
+        errorToast(err);
+      }
+    });
+  }
 }
 
 function wireTopbar() {
@@ -570,26 +691,42 @@ function wireTopbar() {
   $('#btn-vault').addEventListener('click', () => modals.vault.open());
   $('#btn-qr').addEventListener('click', () => modals.qr.open());
   $('#btn-walk').addEventListener('click', () => modals.walk.open());
+  $('#btn-teach')?.addEventListener('click', () => modals.teach.open());
 
   // Click Off-Grid pill for live zero-cloud privacy proof (dblclick replays onboarding)
   $('#offgrid-pill').addEventListener('click', () => modals.proof.open());
   $('#offgrid-pill').addEventListener('dblclick', () => { modals.proof && closeDialog($('#dlg-proof')); runOnboarding(); });
 
-  // Capture home controls
-  $('#btn-mic').addEventListener('click', () => {
-    if (session) stopActiveCapture();
-    else startMic();
-  });
-  $('#btn-pause').addEventListener('click', () => {
+  function togglePauseCapture() {
     if (!session) return;
     session.paused = !session.paused;
-    setRecordingUi({ isDemo: session.mode === 'demo', paused: session.paused });
+    setRecordingUi({ isDemo: session.mode === 'demo', paused: session.paused, isVent: session.captureMode === 'vent' });
     if (session.rec) {
       if (session.paused && session.rec.pause) session.rec.pause();
       else if (!session.paused && session.rec.resume) session.rec.resume();
     }
+  }
+
+  // Vent vs Babble mode toggle
+  const ventBtn = $('#btn-vent');
+  if (ventBtn) {
+    ventBtn.addEventListener('click', () => {
+      captureMode = captureMode === 'vent' ? 'babble' : 'vent';
+      const on = captureMode === 'vent';
+      ventBtn.setAttribute('aria-pressed', String(on));
+      ventBtn.classList.toggle('is-active', on);
+      announce(on ? 'Just Need to Vent mode on' : 'Brain Dump mode on');
+    });
+  }
+
+  // Capture home controls: center mic toggles Pause/Resume while active; side buttons Stop & Sort or Cancel.
+  $('#btn-mic').addEventListener('click', () => {
+    if (session) togglePauseCapture();
+    else startMic();
   });
+  $('#btn-pause').addEventListener('click', togglePauseCapture);
   $('#btn-stopdemo').addEventListener('click', () => stopActiveCapture());
+  $('#btn-cancel')?.addEventListener('click', () => cancelActiveCapture());
 }
 
 // ---------------------------------------------------------------- boot
@@ -610,6 +747,7 @@ async function boot() {
         if (row) row.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
       }
     },
+    onEdit: (node) => actions.openEditNode(node),
   });
 
   modals = {
@@ -619,6 +757,7 @@ async function boot() {
     vault: createVault($('#dlg-vault'), actions),
     qr: createQr($('#dlg-qr'), actions),
     proof: createProof($('#dlg-proof'), actions),
+    teach: createTeach($('#dlg-teach')),
   };
 
   if ('serviceWorker' in navigator) {
@@ -638,12 +777,14 @@ async function boot() {
     const token = window.location.hash;
     history.replaceState(null, '', window.location.pathname);
     prefs.onboarded = true;
+    setStream('saving');
     try {
       const dump = await api.importHandoff(token);
       await applyDump(dump);
       toast('Synced. Your desk is here.', { tone: 'ok' });
       return;
     } catch (err) {
+      setStream('idle');
       errorToast(err, 'Could not import handoff link.');
     }
   }

@@ -1,12 +1,12 @@
 // Screens 3E (De-Stress), 4 (Wardrobe), 5 (Walk & Talk), 6 (Memory Vault), 7 (Send to Phone).
-import { h, clear, $, reducedMotion } from './dom.js';
+import { h, clear, $, sleep, reducedMotion } from './dom.js';
 import { api, isMissingRoute } from './api.js';
 import { state, setState, prefs, look, openGaps } from './store.js';
 import { mascot, COLORS, displayName } from './companion.js';
 import { icon } from './icons.js';
 import { burst } from './confetti.js';
 import { speak, stopSpeaking, createRecognizer, voiceSupport } from './voice.js';
-import { openDialog, closeDialog, wireDialog, toast, errorToast, announce, fmtDate, download, copyText } from './ui.js';
+import { openDialog, closeDialog, wireDialog, toast, errorToast, announce, fmtDate, download, copyText, setStream, streamState } from './ui.js';
 
 /** Parse a trusted local /api/qr.svg string into an SVGElement without innerHTML. */
 function parseSvgString(svgText) {
@@ -42,7 +42,7 @@ function microStepsFor(task) {
       'Jot any follow-up right back into TrailMind',
     ];
   }
-  if (/\b(write|report|essay|thesis|chapter|draft|slides|review)\b/.test(low)) {
+  if (/\b(write|report|essay|thesis|dissertation|coursework|assignment|chapter|draft|slides|review|study|revise|revision|notes|reading)\b/.test(low)) {
     return [
       'Open the file and type 3 rough bullet headings only',
       'Fill in just the easiest bullet for 2 minutes',
@@ -75,6 +75,8 @@ export function createDestress(dlg, actions) {
   let showSteps = false;
   let checkedSteps = new Set();
   let lastTaskId = null;
+  let focusTaskId = null;
+  let ventSingleStep = false;
   let timerSec = 0;
   let timerId = 0;
 
@@ -82,7 +84,7 @@ export function createDestress(dlg, actions) {
     if (timerId) { clearInterval(timerId); timerId = 0; }
   }
 
-  wireDialog(dlg, { onClose: () => { stopTimer(); timerSec = 0; } });
+  wireDialog(dlg, { onClose: () => { stopTimer(); timerSec = 0; focusTaskId = null; ventSingleStep = false; } });
 
   function fmtTimer(s) {
     const m = Math.floor(s / 60);
@@ -102,9 +104,9 @@ export function createDestress(dlg, actions) {
       if (t && t.status !== 'done') ordered.push(t);
     }
     for (const t of todo) if (!ordered.some((x) => x.id === t.id)) ordered.push(t);
-    const top3 = ordered.slice(0, 3);
-    const primary = top3[0] || null;
-    const nextUp = top3.slice(1);
+    const picked = focusTaskId != null ? ordered.find((t) => t.id === focusTaskId) : null;
+    const primary = picked || ordered[0] || null;
+    const nextUp = (!ventSingleStep && primary) ? ordered.filter((t) => t.id !== primary.id).slice(0, 2) : [];
 
     if (!primary || primary.id !== lastTaskId) {
       lastTaskId = primary ? primary.id : null;
@@ -139,7 +141,7 @@ export function createDestress(dlg, actions) {
                   if (checkedSteps.size === steps.length) {
                     const r = ev.target.getBoundingClientRect();
                     burst(r.left, r.top, 45);
-                    toast('All 3 tiny steps done — ready to mark the task complete!', { tone: 'ok' });
+                    toast('Three steps done. Ready to mark this task complete.', { tone: 'ok' });
                   }
                   render();
                 },
@@ -151,6 +153,8 @@ export function createDestress(dlg, actions) {
       );
     }
 
+    const timerLabel = () => (timerId ? `⏱ ${fmtTimer(timerSec)} · Pause` : (timerSec > 0 ? `⏱ Resume ${fmtTimer(timerSec)}` : '⏱ 2-min start'));
+
     const helperRow = primary
       ? h('div', { class: 'ds-helpers' },
           h('button', {
@@ -161,26 +165,53 @@ export function createDestress(dlg, actions) {
           }, showSteps ? 'Hide tiny steps' : '✨ Break into 3 tiny steps'),
           h('button', {
             type: 'button',
-            class: `pill pill-ghost pill-sm${timerId ? ' is-active' : ''}`,
-            onclick: () => {
+            class: `pill pill-ghost pill-sm ds-timer-btn${timerId ? ' is-active' : ''}`,
+            'aria-pressed': String(!!timerId),
+            onclick: (ev) => {
+              const btn = ev.currentTarget;
               if (timerId) {
                 stopTimer();
-                render();
+                btn.classList.remove('is-active');
+                btn.setAttribute('aria-pressed', 'false');
+                btn.textContent = timerLabel();
                 return;
               }
               if (timerSec <= 0) timerSec = 120;
+              btn.classList.add('is-active');
+              btn.setAttribute('aria-pressed', 'true');
+              btn.textContent = timerLabel();
               timerId = setInterval(() => {
                 timerSec -= 1;
                 if (timerSec <= 0) {
                   stopTimer();
                   timerSec = 0;
-                  toast('2 minutes done! Keep going or stop proud.', { tone: 'ok' });
+                  toast('Two minutes done. Keep going or stop here.', { tone: 'ok' });
+                  announce('2-minute starter timer finished.');
                 }
-                if (dlg.open) render();
+                const liveBtn = $('.ds-timer-btn', dlg);
+                if (dlg.open && liveBtn) {
+                  liveBtn.classList.toggle('is-active', !!timerId);
+                  liveBtn.setAttribute('aria-pressed', String(!!timerId));
+                  liveBtn.textContent = timerLabel();
+                }
               }, 1000);
-              render();
             },
-          }, timerId ? `⏱ ${fmtTimer(timerSec)} · Pause` : (timerSec > 0 ? `⏱ Resume ${fmtTimer(timerSec)}` : '⏱ 2-min start')),
+          }, timerLabel()),
+          (!ventSingleStep && ordered.length > 1)
+            ? h('button', {
+                type: 'button',
+                class: 'pill pill-ghost pill-sm',
+                'data-testid': 'destress-next-task',
+                onclick: () => {
+                  const idx = ordered.findIndex((t) => t.id === primary.id);
+                  const next = ordered[(idx + 1) % ordered.length];
+                  focusTaskId = next ? next.id : null;
+                  stopTimer();
+                  timerSec = 0;
+                  render();
+                },
+              }, `Next task (${ordered.findIndex((t) => t.id === primary.id) + 1}/${ordered.length}) →`)
+            : null,
         )
       : null;
 
@@ -210,7 +241,12 @@ export function createDestress(dlg, actions) {
                   } catch (err) { errorToast(err); }
                 },
               }, h('span', { class: 'g', 'aria-hidden': 'true' }, '✓'), 'Mark it done'),
-              h('button', { type: 'button', class: 'pill pill-ghost pill-lg', onclick: () => closeDialog(dlg) }, 'Show Full List'),
+              h('button', {
+                type: 'button',
+                class: 'pill pill-ghost pill-lg',
+                'data-testid': ventSingleStep ? 'vent-back-board' : null,
+                onclick: () => closeDialog(dlg),
+              }, ventSingleStep ? 'Back to full board' : 'Show Full List'),
             ),
           )
         : h('div', { class: 'ds-done' },
@@ -232,7 +268,12 @@ export function createDestress(dlg, actions) {
   }
 
   return {
-    open() { render(); openDialog(dlg, $('.ds-card button', dlg)); },
+    open(taskId = null, opts = {}) {
+      focusTaskId = taskId || null;
+      ventSingleStep = !!(opts && opts.ventSingleStep);
+      render();
+      openDialog(dlg, $('.ds-card button', dlg));
+    },
     refresh() { if (dlg.open) render(); },
   };
 }
@@ -384,7 +425,7 @@ export function createWardrobe(dlg, actions) {
           }
           setState({ companion: latest });
           actions.refreshMascots();
-          toast('Buddy updated!', { tone: 'ok' });
+          toast('Buddy updated.', { tone: 'ok' });
           closeDialog(dlg);
         } finally {
           equipBtn.disabled = false;
@@ -420,45 +461,108 @@ export function createWardrobe(dlg, actions) {
 export function createWalk(dlg, actions) {
   let muted = false;
   let speaking = false;
+  let answering = false;
+  let walkSeq = 0;
   let rec = null;
   let caption = '';
   let transcript = '';
   let activeGap = null;
 
-  function stopVoice() {
-    stopSpeaking();
-    if (rec) { const r = rec; rec = null; r.stop(); }
+  async function stopRec() {
+    if (rec) {
+      const r = rec;
+      rec = null;
+      try { await r.stop(); } catch { /* ignore */ }
+    }
   }
 
-  wireDialog(dlg, { onClose: () => { stopVoice(); $('#btn-walk')?.setAttribute('aria-pressed', 'false'); }, backdropClose: false });
+  function stopVoice() {
+    walkSeq += 1;
+    speaking = false;
+    stopSpeaking();
+    if (rec) {
+      const r = rec;
+      rec = null;
+      try { r.stop(); } catch { /* ignore */ }
+    }
+  }
+
+  wireDialog(dlg, {
+    onClose: () => {
+      stopVoice();
+      answering = false;
+      $('#btn-walk')?.setAttribute('aria-pressed', 'false');
+      // Walk & Talk capture abandoned without saving: drop back to idle.
+      if (streamState() === 'streaming') setStream('idle');
+    },
+    backdropClose: false,
+  });
   document.addEventListener('visibilitychange', () => { if (document.hidden && dlg.open) { muted = true; stopVoice(); render(); } });
 
-  function startListening() {
-    if (muted || !dlg.open) return;
-    if (rec) { rec.stop(); rec = null; }
+  async function submitGapAnswer(rawText, seq) {
+    const clean = String(rawText || '').trim();
+    if (!clean || !activeGap || !state.dump || answering || seq !== walkSeq || !dlg.open) return;
+    // Guard against ambient room chatter accidentally overwriting a short who/when answer
+    const wordCount = clean.split(/\s+/).length;
+    if ((activeGap.kind === 'who' || activeGap.kind === 'when') && (wordCount > 7 || /\?/.test(clean))) {
+      caption = `Heard background chatter — tap a chip or say a short answer for ${activeGap.kind}.`;
+      render();
+      if (!muted && dlg.open && seq === walkSeq) startListening(seq);
+      return;
+    }
+    answering = true;
+    await stopRec();
+    if (!dlg.open || seq !== walkSeq) { answering = false; return; }
+    caption = `“${clean}”`;
+    render();
+    setStream('saving');
+    try {
+      const updated = await api.answer(state.dump.id, activeGap.id, clean);
+      await actions.applyDump(updated);
+      if (!dlg.open || seq !== walkSeq) return;
+      toast('Answer saved.', { tone: 'ok' });
+      speaking = true;
+      render();
+      await speak('Got it, saved.');
+      speaking = false;
+      if (!dlg.open || seq !== walkSeq) return;
+      await sleep(250);
+      if (!dlg.open || seq !== walkSeq) return;
+      answering = false;
+      await askNextGap();
+    } catch (err) {
+      answering = false;
+      speaking = false;
+      setStream('idle');
+      errorToast(err);
+    }
+  }
+
+  function startListening(seq = walkSeq) {
+    if (muted || speaking || answering || !dlg.open || seq !== walkSeq) return;
+    if (rec) {
+      const r = rec;
+      rec = null;
+      try { r.stop(); } catch { /* ignore */ }
+    }
     if (!voiceSupport().stt) return;
+    const isGap = !!(activeGap && state.dump);
+    let gotReply = false;
     rec = createRecognizer({
-      continuous: true,
-      onInterim: (t) => { caption = t; render(); },
+      continuous: !isGap,
+      priorText: isGap ? '' : transcript,
+      dumpId: () => (state.dump ? state.dump.id : null),
+      onInterim: (t) => {
+        if (!dlg.open || seq !== walkSeq || speaking) return;
+        caption = t;
+        render();
+      },
       onFinal: async (t) => {
-        if (!t || !dlg.open || muted) return;
-        if (activeGap && state.dump) {
-          // Guard against ambient room chatter accidentally overwriting a short who/when answer
-          const wordCount = t.trim().split(/\s+/).length;
-          if ((activeGap.kind === 'who' || activeGap.kind === 'when') && (wordCount > 7 || /\?/.test(t))) {
-            caption = `Heard background chatter — tap a chip or say a short answer for ${activeGap.kind}.`;
-            render();
-            return;
-          }
-          caption = `“${t}”`;
-          render();
-          try {
-            const updated = await api.answer(state.dump.id, activeGap.id, t);
-            await actions.applyDump(updated);
-            toast('Answer saved.', { tone: 'ok' });
-            await speak('Got it, saved.');
-            askNextGap();
-          } catch (err) { errorToast(err); }
+        if (!t || !dlg.open || muted || seq !== walkSeq || speaking) return;
+        if (isGap) {
+          if (gotReply) return;
+          gotReply = true;
+          await submitGapAnswer(t, seq);
         } else {
           transcript = (transcript ? transcript + ' ' : '') + t;
           caption = transcript;
@@ -481,6 +585,10 @@ export function createWalk(dlg, actions) {
   }
 
   async function askNextGap() {
+    const seq = ++walkSeq;
+    await stopRec();
+    stopSpeaking();
+    if (!dlg.open || seq !== walkSeq) return;
     const gaps = openGaps();
     activeGap = gaps[0] || null;
     if (!activeGap) {
@@ -489,11 +597,16 @@ export function createWalk(dlg, actions) {
       return;
     }
     speaking = true;
+    caption = '';
     render();
     await speak(activeGap.question);
+    if (!dlg.open || seq !== walkSeq) return;
+    // Brief echo-tail buffer so TTS tail never triggers the microphone.
+    await sleep(250);
+    if (!dlg.open || seq !== walkSeq) return;
     speaking = false;
     render();
-    if (!muted) startListening();
+    if (!muted) startListening(seq);
   }
 
   function render() {
@@ -532,14 +645,7 @@ export function createWalk(dlg, actions) {
           ? h('div', { class: 'walk-chips' }, ...activeGap.options.slice(0, 3).map((opt) =>
               h('button', {
                 type: 'button', class: 'pill pill-oled',
-                onclick: async () => {
-                  try {
-                    const updated = await api.answer(state.dump.id, activeGap.id, opt);
-                    await actions.applyDump(updated);
-                    toast(`Answered: ${opt}`, { tone: 'ok' });
-                    askNextGap();
-                  } catch (err) { errorToast(err); }
-                },
+                onclick: () => submitGapAnswer(opt, walkSeq),
               }, opt),
             ))
           : null,
@@ -569,10 +675,19 @@ export function createWalk(dlg, actions) {
     const foot = h('div', { class: 'walk-foot' },
       h('button', {
         type: 'button', class: 'pill pill-oled',
-        onclick: () => {
+        onclick: async () => {
+          const seq = ++walkSeq;
           const text = activeGap ? activeGap.question : (caption || 'Ready when you are. Tell me what is on your mind.');
+          await stopRec();
+          stopSpeaking();
+          if (!dlg.open || seq !== walkSeq) return;
           speaking = true; render();
-          speak(text).then(() => { speaking = false; render(); });
+          await speak(text);
+          if (!dlg.open || seq !== walkSeq) return;
+          await sleep(250);
+          if (!dlg.open || seq !== walkSeq) return;
+          speaking = false; render();
+          if (!muted) startListening(seq);
         },
       }, icon('speaker', 16), 'Read Question Again'),
       !hasGap && !voiceSupport().stt
@@ -594,6 +709,8 @@ export function createWalk(dlg, actions) {
     open() {
       muted = false;
       speaking = false;
+      answering = false;
+      walkSeq += 1;
       transcript = '';
       caption = '';
       activeGap = openGaps()[0] || null;
@@ -601,7 +718,7 @@ export function createWalk(dlg, actions) {
       render();
       openDialog(dlg, $('.walk-mic', dlg));
       if (activeGap) askNextGap();
-      else startListening();
+      else { setStream('streaming'); startListening(); }
     },
   };
 }
@@ -785,23 +902,29 @@ export function createQr(dlg, actions) {
       try {
         const obj = JSON.parse(val);
         if (obj.transcript) {
+          setStream('saving');
           const created = await api.createDump(obj.transcript, obj.title);
+          await actions.applyDump(created, { goWorkspace: false });
           syncedDump = created;
           mode = 'synced';
           stopCam();
           render();
           return;
         }
-      } catch { /* fall through */ }
+      } catch { setStream('idle'); /* fall through */ }
     }
     const idx = val.indexOf('#h=');
     if (idx !== -1) payload = val.slice(idx);
+    setStream('saving');
     try {
       syncedDump = await api.importHandoff(payload);
+      // Render the imported desk straight away so the readiness signal completes.
+      await actions.applyDump(syncedDump, { goWorkspace: false });
       mode = 'synced';
       stopCam();
       render();
     } catch (err) {
+      setStream('idle');
       errorToast(err);
     }
   }
@@ -976,25 +1099,42 @@ export function createQr(dlg, actions) {
 // ================================================================ Live Off-Grid Privacy Proof
 export function createProof(dlg, actions) {
   wireDialog(dlg);
+  let renderSeq = 0;
 
   async function render() {
-    clear(dlg);
+    const seq = ++renderSeq;
     const entries = (typeof performance !== 'undefined' && performance.getEntriesByType)
       ? performance.getEntriesByType('resource')
       : [];
     const ext = entries.filter((e) => {
-      try { return new URL(e.name).origin !== window.location.origin; } catch { return false; }
+      try { return new URL(e.name, window.location.href).origin !== window.location.origin; } catch { return false; }
     });
-    const extBytes = ext.reduce((sum, e) => sum + (e.transferSize || 0), 0);
+    const hosts = new Set();
+    for (const e of ext) { try { hosts.add(new URL(e.name).host); } catch { /* ignore */ } }
+    // transferSize is 0 for cached or cross-origin opaque entries, so this is a lower bound measured by the browser.
+    const extBytes = ext.reduce((sum, e) => sum + (Number(e.transferSize) || 0), 0);
+    const fmtBytes = (b) => (b >= 1024 ? `${(b / 1024).toFixed(1)} KB` : `${b} B`);
+    const hostCount = hosts.size;
     const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
     const swActive = typeof navigator !== 'undefined' && !!(navigator.serviceWorker && navigator.serviceWorker.controller);
 
     let sttInfo = null;
     try { sttInfo = await api.sttStatus(); } catch { sttInfo = null; }
-    const dbKb = sttInfo && sttInfo.db_bytes ? `${Math.max(1, Math.round(sttInfo.db_bytes / 1024))} KB` : 'Local SQLite';
-    const engineLabel = sttInfo && sttInfo.available
-      ? `faster-whisper · ${sttInfo.model || 'tiny.en'} (CPU, offline)`
-      : 'Browser local fallback';
+    if (seq !== renderSeq || !dlg.open) return;
+    clear(dlg);
+    const dbKb = sttInfo && sttInfo.db_bytes ? ` (${Math.max(1, Math.round(sttInfo.db_bytes / 1024))} KB)` : '';
+    let engineLabel = 'Browser local fallback';
+    if (sttInfo && sttInfo.available) {
+      const live = sttInfo.model || 'base model';
+      const final = sttInfo.final_model_available && sttInfo.final_model ? sttInfo.final_model : live;
+      engineLabel = final === live
+        ? `faster-whisper · ${live} (live + final, CPU, offline)`
+        : `faster-whisper · live ${live} · final ${final} (CPU, offline)`;
+    }
+    const hostLabel = `${hostCount} ${hostCount === 1 ? 'host' : 'hosts'} · ${fmtBytes(extBytes)}`;
+    const netLabel = online
+      ? `Online (${fmtBytes(extBytes)} transferred with ${hostCount} external ${hostCount === 1 ? 'host' : 'hosts'})`
+      : '✈ Airplane Mode — 100% Local';
 
     const row = (label, value, ok = true) => h('div', { class: 'proof-row' },
       h('dt', { text: label }),
@@ -1006,12 +1146,14 @@ export function createProof(dlg, actions) {
         h('h2', { id: 'proof-title', text: 'Off-Grid Privacy Proof' }),
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close privacy proof', onclick: () => closeDialog(dlg) }, icon('close', 18)),
       ),
-      h('p', { class: 'muted-sm', text: 'Live audit from this browser tab. Flip Airplane Mode on — everything keeps working.' }),
+      h('p', { class: 'muted-sm', text: online
+        ? 'Live audit from this browser tab. Turn the network off and everything keeps working.'
+        : 'Live audit from this browser tab. You are offline and everything still works.' }),
       h('dl', { class: 'proof-list' },
-        row('External hosts contacted', `${ext.length} hosts · ${extBytes} B`, ext.length === 0),
-        row('Network status', online ? 'Online (0 bytes sent externally)' : '✈ Airplane Mode — 100% Local', true),
+        row('External hosts contacted', hostLabel, hostCount === 0),
+        row('Network status', netLabel, hostCount === 0),
         row('On-device speech AI', engineLabel, !!(sttInfo && sttInfo.available)),
-        row('Local vault storage', `SQLite on disk (${dbKb})`, true),
+        row('Local vault storage', `SQLite on disk${dbKb}`, true),
         row('Offline PWA shell', swActive ? 'Cached for zero-signal reload' : 'Ready to cache on reload', swActive),
       ),
       h('div', { class: 'modal-actions proof-actions' },
@@ -1025,5 +1167,317 @@ export function createProof(dlg, actions) {
 
   return {
     open() { openDialog(dlg); render(); },
+  };
+}
+
+// ================================================================ Teach TrailMind (Voice Context)
+export function createTeach(dlg) {
+  const QUESTIONS = [
+    {
+      kind: 'topic',
+      q: 'What are you studying, building, or working on right now?',
+      placeholder: 'e.g. Computer Science dissertation, HackSheffield, TrailMind…',
+    },
+    {
+      kind: 'people',
+      q: 'Who do you talk to or email most—like supervisors, lecturers, or teammates?',
+      placeholder: 'e.g. Dr Patel, Prof Smith, Maya, Sam…',
+    },
+    {
+      kind: 'terms',
+      q: 'Any module codes, project names, or tricky words I should learn?',
+      placeholder: 'e.g. COMP301, ACS204, ShefESH, faster-whisper…',
+    },
+  ];
+
+  let step = 0;
+  let muted = false;
+  let listening = false;
+  let saving = false;
+  let draft = '';
+  let rec = null;
+  let vocab = [];
+
+  function stopRec() {
+    listening = false;
+    if (rec) {
+      const r = rec;
+      rec = null;
+      try { r.stop(); } catch { /* ignore */ }
+    }
+  }
+
+  wireDialog(dlg, {
+    onClose: () => {
+      stopSpeaking();
+      stopRec();
+    },
+  });
+
+  function speakCurrent() {
+    if (muted || !dlg.open) return;
+    const item = QUESTIONS[step];
+    if (item) speak(item.q);
+  }
+
+  function renderChips(chipsHost) {
+    clear(chipsHost);
+    if (vocab.length) {
+      for (const item of vocab) {
+        const w = typeof item === 'string' ? item : item.word;
+        if (!w) continue;
+        chipsHost.appendChild(h('span', { class: 'teach-chip' },
+          h('span', { text: w }),
+          h('button', {
+            type: 'button',
+            class: 'teach-chip-del',
+            'aria-label': `Remove "${w}"`,
+            title: `Remove "${w}"`,
+            onclick: async () => {
+              try {
+                await api.deleteSttVocab(w);
+                vocab = vocab.filter((x) => (typeof x === 'string' ? x : x.word) !== w);
+                renderChips(chipsHost);
+              } catch (err) { errorToast(err); }
+            },
+          }, '×'),
+        ));
+      }
+    } else {
+      chipsHost.appendChild(h('p', { class: 'muted-sm', text: 'No custom words yet. Answer above or add one below.' }));
+    }
+  }
+
+  async function loadVocab() {
+    try {
+      const res = await api.sttVocab();
+      vocab = Array.isArray(res && res.words) ? res.words : [];
+    } catch {
+      vocab = [];
+    }
+    const chipsHost = $('.teach-chips', dlg);
+    if (dlg.open && chipsHost) renderChips(chipsHost);
+    else if (dlg.open) render();
+  }
+
+  function startSpeak() {
+    if (listening) {
+      stopRec();
+      render();
+      return;
+    }
+    if (!voiceSupport().stt) {
+      toast('Microphone unavailable here — type your answer below.', { tone: 'info' });
+      return;
+    }
+    stopSpeaking();
+    listening = true;
+    render();
+    const priorText = draft.trim();
+    rec = createRecognizer({
+      continuous: false,
+      priorText,
+      onInterim: (t) => {
+        if (!t || !dlg.open) return;
+        const box = $('.teach-input', dlg);
+        if (box && t !== 'Hearing you…' && t !== 'Transcribing locally…') {
+          box.value = priorText ? `${priorText} ${t}` : t;
+        }
+      },
+      onFinal: (t) => {
+        if (!t) return;
+        draft = priorText ? `${priorText} ${t}` : t;
+        const box = $('.teach-input', dlg);
+        if (box) box.value = draft;
+      },
+      onReplace: (full) => {
+        if (!full) return;
+        draft = priorText ? `${priorText} ${full}` : full;
+        const box = $('.teach-input', dlg);
+        if (box) box.value = draft;
+      },
+      onEnd: () => {
+        listening = false;
+        rec = null;
+        if (dlg.open) render();
+      },
+      onError: (_code, msg) => {
+        listening = false;
+        rec = null;
+        if (msg) toast(msg, { tone: 'info' });
+        if (dlg.open) render();
+      },
+    });
+    if (rec) rec.start();
+  }
+
+  async function saveAndNext() {
+    if (saving) return;
+    stopRec();
+    stopSpeaking();
+    const cur = QUESTIONS[step];
+    const text = draft.trim();
+    if (text) {
+      saving = true;
+      render();
+      try {
+        const res = await api.learnSttContext(text, cur.kind);
+        if (Array.isArray(res && res.vocab)) vocab = res.vocab;
+        else await loadVocab();
+        const added = Array.isArray(res && res.added) ? res.added : [];
+        if (added.length) {
+          toast(`Learned ${added.length} ${added.length === 1 ? 'word' : 'words'} locally.`, { tone: 'ok' });
+        } else {
+          toast('Saved to your local context.', { tone: 'ok' });
+        }
+        announce('Voice context updated locally.');
+      } catch (err) {
+        errorToast(err);
+      } finally {
+        saving = false;
+      }
+    }
+    draft = '';
+    if (step < QUESTIONS.length - 1) {
+      step += 1;
+      render();
+      speakCurrent();
+    } else {
+      render();
+    }
+  }
+
+  function render() {
+    clear(dlg);
+    const cur = QUESTIONS[step] || QUESTIONS[0];
+
+    const muteBtn = h('button', {
+      type: 'button',
+      class: `pill pill-ghost pill-xs${muted ? '' : ' is-active'}`,
+      'aria-pressed': String(muted),
+      onclick: () => {
+        muted = !muted;
+        if (muted) stopSpeaking();
+        else speakCurrent();
+        render();
+      },
+    }, muted ? '🔇 Muted' : '🔊 Voice On');
+
+    const head = h('div', { class: 'modal-head' },
+      h('div', null,
+        h('h2', { id: 'teach-title', text: 'Teach TrailMind' }),
+        h('p', { class: 'muted-sm', text: 'On-device voice dictionary · 0 KB sent' }),
+      ),
+      h('div', { class: 'teach-head-tools' },
+        muteBtn,
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close Teach TrailMind', onclick: () => closeDialog(dlg) }, icon('close', 18)),
+      ),
+    );
+
+    const stepRow = h('div', { class: 'teach-steps', role: 'tablist', 'aria-label': 'Personalisation questions' },
+      ...QUESTIONS.map((q, idx) =>
+        h('button', {
+          type: 'button',
+          role: 'tab',
+          class: `chip${idx === step ? ' is-active' : ''}`,
+          'aria-selected': String(idx === step),
+          onclick: () => {
+            stopRec();
+            stopSpeaking();
+            step = idx;
+            draft = '';
+            render();
+            speakCurrent();
+          },
+        }, `${idx + 1}. ${q.kind === 'topic' ? 'Focus' : q.kind === 'people' ? 'People' : 'Terms'}`),
+      ),
+    );
+
+    const input = h('textarea', {
+      class: 'teach-input',
+      rows: 2,
+      maxlength: 600,
+      placeholder: cur.placeholder,
+      'aria-label': cur.q,
+      oninput: (e) => { draft = e.target.value; },
+    });
+    input.value = draft;
+
+    const speakBtn = h('button', {
+      type: 'button',
+      class: `pill pill-sm ${listening ? 'pill-dark' : 'pill-white'}`,
+      'aria-pressed': String(listening),
+      onclick: startSpeak,
+    }, icon(listening ? 'micOff' : 'mic', 15), listening ? 'Stop Mic' : 'Speak');
+
+    const saveBtn = h('button', {
+      type: 'button',
+      class: 'pill pill-dark pill-sm',
+      disabled: saving,
+      onclick: saveAndNext,
+    }, saving ? 'Saving…' : (step < QUESTIONS.length - 1 ? 'Save & Next →' : 'Save'));
+
+    const promptCard = h('div', { class: 'teach-card' },
+      h('div', { class: 'teach-mascot' },
+        mascot(look({ state: listening ? 'listening' : 'waving', size: 84, decorative: true })),
+      ),
+      h('p', { class: 'teach-kicker', text: `Question ${step + 1} of ${QUESTIONS.length}` }),
+      h('h3', { class: 'teach-q', text: cur.q }),
+      input,
+      h('div', { class: 'teach-controls' },
+        speakBtn,
+        saveBtn,
+      ),
+    );
+
+    const manualInput = h('input', {
+      type: 'text',
+      class: 'teach-add-input',
+      placeholder: 'Add a name or module code…',
+      'aria-label': 'Add a custom word to local voice dictionary',
+      maxlength: 80,
+    });
+    const addForm = h('form', {
+      class: 'teach-add-form',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const val = manualInput.value.trim();
+        if (!val) return;
+        manualInput.value = '';
+        try {
+          const res = await api.learnSttContext(val, 'terms');
+          if (Array.isArray(res && res.vocab)) vocab = res.vocab;
+          else await loadVocab();
+          toast('Added to local dictionary.', { tone: 'ok' });
+          render();
+        } catch (err) { errorToast(err); }
+      },
+    },
+      manualInput,
+      h('button', { type: 'submit', class: 'pill pill-white pill-xs' }, '+ Add'),
+    );
+
+    const chipsHost = h('div', { class: 'teach-chips', 'aria-live': 'polite' });
+    renderChips(chipsHost);
+
+    const vocabBox = h('div', { class: 'teach-vocab' },
+      h('h4', { class: 'teach-vocab-title', text: "Words I've Learned About You" }),
+      chipsHost,
+      addForm,
+    );
+
+    dlg.appendChild(h('div', { class: 'modal-body teach-body' }, head, stepRow, promptCard, vocabBox));
+  }
+
+  return {
+    open() {
+      step = 0;
+      draft = '';
+      listening = false;
+      openDialog(dlg);
+      render();
+      loadVocab();
+      speakCurrent();
+    },
   };
 }

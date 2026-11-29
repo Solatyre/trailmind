@@ -20,6 +20,10 @@ export function showScreen(name, { focus = true } = {}) {
   window.scrollTo(0, 0);
 }
 
+/** Readiness signal (SPEC v1.1/v1.2): idle | streaming | saving | saved. */
+export function setStream(v) { document.body.dataset.stream = v; }
+export function streamState() { return document.body.dataset.stream || 'idle'; }
+
 export function currentScreen() { return document.body.dataset.screen || ''; }
 
 // ---------------------------------------------------------------- dialogs
@@ -66,6 +70,62 @@ export function toast(message, { tone = 'info', action = null, timeout = 4200, m
   return t;
 }
 
+// ---------------------------------------------------------------- STT context corrections note (SPEC v1.3)
+let sttNoteTimer = 0;
+const STT_NOTE_MS = 20000; // never auto-dismissed under 5s; pauses while hovered or focused
+
+/** Polite, dismissible note listing words the local STT fixed using context. */
+export function correctionsNote(corrections) {
+  const list = Array.isArray(corrections) ? corrections.filter((c) => c && (c.from || c.to)) : [];
+  const region = $('#toasts');
+  const old = $('#stt-note');
+  if (old) old.remove();
+  clearTimeout(sttNoteTimer);
+  if (!region || !list.length) return null;
+
+  const n = list.length;
+  const listId = 'stt-note-list';
+  const items = h('ul', { class: 'stt-note-list', id: listId, hidden: true, 'data-testid': 'stt-corrections-list' },
+    ...list.map((c) => h('li', { class: 'stt-note-item' },
+      h('span', { class: 'stt-from', text: c.from }),
+      h('span', { class: 'stt-arrow', 'aria-hidden': 'true', text: ' → ' }),
+      h('span', { class: 'sr-only', text: ' changed to ' }),
+      h('span', { class: 'stt-to', text: c.to }),
+    )),
+  );
+  const toggle = h('button', {
+    type: 'button', class: 'pill pill-ghost pill-xs stt-note-toggle',
+    'aria-expanded': 'false', 'aria-controls': listId, 'data-testid': 'stt-corrections-toggle',
+    onclick: () => {
+      const open = items.hidden;
+      items.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.textContent = open ? 'Hide changes' : 'Show changes';
+      hold();
+    },
+  }, 'Show changes');
+  const dismiss = () => { clearTimeout(sttNoteTimer); note.remove(); };
+  const note = h('div', { class: 'stt-note', id: 'stt-note', role: 'status', 'data-testid': 'stt-corrections' },
+    h('p', { class: 'stt-note-msg', text: `Fixed ${n} ${n === 1 ? 'word' : 'words'} using your context` }),
+    items,
+    h('div', { class: 'stt-note-actions' },
+      toggle,
+      h('button', { type: 'button', class: 'pill pill-dark pill-xs', onclick: dismiss, 'aria-label': 'Dismiss transcription fixes note' }, 'Dismiss'),
+    ),
+  );
+  let held = false;
+  function hold() { held = true; clearTimeout(sttNoteTimer); }
+  const arm = () => { if (!held) { clearTimeout(sttNoteTimer); sttNoteTimer = setTimeout(dismiss, STT_NOTE_MS); } };
+  note.addEventListener('mouseenter', () => clearTimeout(sttNoteTimer));
+  note.addEventListener('mouseleave', arm);
+  note.addEventListener('focusin', () => clearTimeout(sttNoteTimer));
+  note.addEventListener('focusout', (e) => { if (!note.contains(e.relatedTarget)) arm(); });
+  note.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); dismiss(); } });
+  region.appendChild(note);
+  arm();
+  return note;
+}
+
 export function announce(msg) {
   const live = $('#sr-live');
   if (!live) return;
@@ -86,7 +146,7 @@ export function unlockBanner(name, onEquip) {
   const close = () => { banner.classList.remove('is-in'); setTimeout(() => banner.remove(), 320); };
   const banner = h('div', { class: 'unlock-banner', 'data-testid': 'unlock-toast', role: 'status' },
     h('span', { class: 'unlock-spark', 'aria-hidden': 'true' }, '✦'),
-    h('span', { class: 'unlock-text' }, 'New Item Unlocked: ', h('strong', { text: name }), '!'),
+    h('span', { class: 'unlock-text' }, 'New Item Unlocked: ', h('strong', { text: name })),
     h('button', { type: 'button', class: 'pill pill-dark pill-sm', onclick: () => { onEquip(); close(); } }, 'Equip Now'),
     h('button', { type: 'button', class: 'icon-btn icon-btn-sm', 'aria-label': 'Dismiss unlock message', onclick: close }, icon('close', 16)),
   );

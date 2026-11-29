@@ -1,4 +1,4 @@
-# TrailMind SPEC v1.1 (frozen; v1 + changelog below)
+# TrailMind SPEC v1.3 (frozen; v1 + v1.1 + v1.2 + v1.3 changelogs below)
 
 Base: http://127.0.0.1:8006. JSON unless noted. Errors: {"error":{"code":str,"message":str}}. Static: / serves web/index.html.
 
@@ -61,3 +61,48 @@ web/index.html, web/js/*.js (ES modules), web/css/*.css. The UI fetches only rel
 - UI readiness signal: `<body data-stream="idle|streaming|saving|saved">`. Set it to `saved` only after POST /api/dumps resolves and every view has re-rendered.
 - Required data-testids (added to the companion-ui brief list): task-card, task-check, mindmap-node, radar-item, timeline-conflict, destress-item, unlock-toast, qr-svg, confetti (canvas or svg, present while animating), export-csv, export-md, export-ics. The dyslexia toggle exposes its state via aria-pressed.
 - Drafts: the subject/body describe the task's action (time phrases and filler removed), e.g. "Investor call" not "at half past ten".
+
+## v1.2 changelog (Lead, 2026-11-29; ratifies the 7-screen redesign and local STT)
+### New endpoints (as built)
+- GET /api/stt/status -> {available:bool, loaded:bool, engine:'faster-whisper', model:str, offline:true, error:str|null, db_bytes:int}
+- POST /api/transcribe (raw audio body, 16-bit PCM WAV preferred, max 25 MB) -> {text:str, offline:true, engine:str, rms?:float}. 503 code 'stt_unavailable' when the engine or model is not present locally.
+- DELETE /api/dumps/{id} -> {ok:true, deleted_id:int}
+- POST /api/dumps/{id}/tasks {title|text, category?, priority?, who?, when_text?, duration_min?} -> 201 {task:Task, dump:Dump} (corrected 2026-11-29: v1.2 first said "Task"; the built shape, which the UI uses, wins)
+- POST /api/dumps accepts optional `voice_stress:int 0-100`.
+### Local STT rules
+- STT is OPTIONAL. The app must import, start and pass all non-STT tests with only fastapi + uvicorn installed. Import numpy and faster_whisper lazily inside api/stt.py functions, never at module top level.
+- api/requirements.txt stays fastapi, uvicorn. Optional STT deps go in api/requirements-stt.txt (faster-whisper; it pulls numpy).
+- Runtime NEVER downloads: WhisperModel(..., local_files_only=True) only. No online fallback. A missing model gives status available:false with a clear error, and /api/transcribe returns 503.
+- Model download is an explicit, opt-in, online setup step: `pwsh ./run.ps1 -FetchModel` installs requirements-stt.txt and downloads the model once. Plain `run.ps1` installs requirements-stt.txt best-effort (warns and continues on failure) and never downloads models.
+- Model: base.en int8 CPU (TRAILMIND_STT_MODEL env may override with tiny.en).
+### UI contract (7-screen redesign)
+- Screens are `<section data-screen="onboard|home|workspace|...">`; `body[data-screen]` names the active one.
+- Onboarding bypass: localStorage `trailmind_onboarded='1'` skips onboarding straight to home (tests set it with add_init_script).
+- Readiness signal (restored from v1.1, mandatory): `body[data-stream="idle|streaming|saving|saved"]`, set to `saved` only after POST /api/dumps resolves and the workspace has rendered.
+- Workspace tabs: tab-map, tab-tasks, tab-calendar, tab-drafts (they replace tab-board/mindmap/grid/radar).
+- Required data-testids: demo-<key> (x3, on home), hands-free-toggle, destress-toggle, qr-open, wardrobe-open, dyslexia-toggle (aria-pressed), tab-map, tab-tasks, tab-calendar, tab-drafts, task-card, task-check, mindmap-node, radar-item, timeline-conflict, resolve-overlaps, destress-item, unlock-toast, qr-svg, confetti, export-csv, export-md, export-ics.
+- The service worker (web/sw.js) caches only same-origin GET shell files and never /api/*.
+
+## v1.3 changelog (Lead, 2026-11-29; context-aware speech-to-text, additive)
+Goal: transcription uses context (what was just said, what the app already knows, what the user has corrected) instead of decoding each clip blind. Everything stays on-device and deterministic apart from Whisper itself.
+### api/stt_context.py (pure Python, stdlib only, no numpy, importable without faster-whisper)
+- `vocabulary(conn) -> list[str]`: distinct people (`who`), dump titles' proper nouns, capitalised words from recent task texts (latest 50 dumps), plus learned words from the `vocab` table. Deterministic order (frequency desc, then alphabetical). Max 60 items.
+- `build_prompt(context: str, vocab: list[str]) -> str`: Whisper initial_prompt. The domain line, then "Names: ...", then the last ~600 chars of `context` (preceding speech, trimmed at a word boundary). Total <= 800 chars, with the most recent context kept last.
+- `correct(text: str, vocab: list[str], context: str = "") -> tuple[str, list[dict]]`: deterministic post-correction. Returns the new text and `corrections:[{from, to, reason}]`, with reason in {'vocab','time','homophone'}.
+  - vocab: snap a word or bigram to a vocab entry when the similarity (difflib ratio on lowercase, plus a stdlib-implemented phonetic key match) is >= 0.85. Only for capitalised or out-of-dictionary tokens. Never touch common English words (keep a stopword/common-word list in the module).
+  - time: repair spoken-time errors around time cues: "to pm"/"too pm" -> "2pm", "for pm" -> "4pm", "at to" -> "at 2" when followed by am/pm/o'clock, "half passed" -> "half past", "quarter too" -> "quarter to".
+  - homophone: scheduling-context fixes only when the trigger word is adjacent: "meat with" -> "meet with", "male/mail the" stays mail, "right to"/"write to" -> "write to" before a person in vocab, "by Friday"/"buy Friday" -> "by Friday".
+  Same input always gives the same output.
+### Learning from edits
+- New table `vocab(word TEXT PRIMARY KEY, weight INT, updated_at TEXT)`. When PATCH /api/tasks/{id} changes `text` or `who`, words in the new value that differ from the old (capitalised or length >= 4, not common words) are upserted with weight += 1.
+- GET /api/stt/vocab -> {words:[{word, weight}]}; DELETE /api/stt/vocab/{word} -> {ok:true}.
+### POST /api/transcribe (extended, backward compatible)
+- Optional query params: `mode=live|final` (default final), `context=<url-encoded preceding text, max 1000 chars>`, `dump_id=<int>` (adds that dump's people and task words to the vocab).
+- Whisper call: `initial_prompt=build_prompt(context, vocab)`, `hotwords` = top vocab names (faster-whisper >= 1.0), `condition_on_previous_text=True` for mode=final. beam_size 3 for live, 5 for final.
+- Two-pass models: live uses the base model (TRAILMIND_STT_MODEL, default base.en). Final uses TRAILMIND_STT_FINAL_MODEL (default small.en) if cached locally, otherwise falls back to the base model. Never downloads at runtime; `run.ps1 -FetchModel` fetches both base.en and small.en.
+- Response adds `raw_text:str` (before correction), `corrections:[{from,to,reason}]`, `model:str`, `mode:str`. Existing fields are unchanged.
+- GET /api/stt/status adds `final_model:str` and `final_model_available:bool`.
+### UI
+- Live chunks call /api/transcribe?mode=live&context=<transcript so far, last 600 chars>. The final pass calls mode=final with context = text already in the input before recording started, and dump_id when a dump is open.
+- When the final result arrives it replaces the live draft text (it does not append a duplicate).
+- If `corrections` is non-empty, show a polite aria-live note, e.g. "Fixed 2 words using your context", with an expandable list (from -> to). No auto-dismiss under 5s.

@@ -21,23 +21,29 @@ VERBS = {
     "rewrite", "redo", "revisit", "polish", "tweak", "improve", "double-check", "reschedule",
     "proof", "assemble", "outline", "compile", "send", "chase", "swap", "move", "change", "add",
     "remove", "delete", "cut", "trim", "label", "mark", "log", "lodge", "reserve", "hire", "rent",
+    "request", "attend", "cite", "annotate", "transcribe", "memorise", "memorize", "implement",
+    "watch",
 }
 COMM_VERBS = {"email", "text", "message", "call", "phone", "ping", "reply", "respond", "ask",
               "tell", "remind", "meet", "ring", "chase", "invite", "thank", "dm"}
 EVENT_NOUNS = re.compile(
     r"\b(call|meeting|appointment|dentist|doctor|standup|stand-up|interview|lecture|seminar|"
+    r"tutorial|lab|practical|supervision|viva|office\s+hours|"
     r"class|session|demo|lunch|dinner|coffee|breakfast|brunch|sync|catch-up|catchup|check-in|"
     r"webinar|workshop|exam)\b", re.I)
 MEETING_NOUNS = re.compile(
-    r"\b(call|meeting|appointment|standup|stand-up|interview|lecture|seminar|class|session|"
+    r"\b(call|meeting|appointment|standup|stand-up|interview|lecture|seminar|tutorial|lab|"
+    r"practical|supervision|viva|office\s+hours|class|session|"
     r"workshop|sync|exam|dentist|doctor)\b", re.I)
 ORG_WORDS = {"dentist", "doctor", "gp", "pharmacy", "bank", "council", "vet", "garage", "school",
-             "office", "hospital", "clinic", "library"}
+             "office", "hospital", "clinic", "library", "registry", "department", "faculty",
+             "university", "accessibility", "disability", "helpdesk", "admissions", "accommodation"}
 ROLES = {
     "landlord", "boss", "manager", "supervisor", "mum", "mom", "dad", "mother", "father",
     "sister", "brother", "partner", "wife", "husband", "girlfriend", "boyfriend", "tutor",
     "professor", "lecturer", "investor", "investors", "client", "clients", "customer",
     "customers", "advisor", "adviser", "team", "landlady", "roommate", "flatmate",
+    "librarian", "mentor", "classmate", "coursemate", "convenor", "convener", "examiner",
 }
 NOT_NAMES = {
     "i", "i'm", "i'll", "i've", "the", "my", "a", "an", "this", "that", "it", "we", "he", "she",
@@ -60,13 +66,21 @@ CATEGORY_RULES = [
                           r"vaccin\w*|checkup|check-up|stretch|yoga|jog|swim)\b", re.I)),
     ("admin", re.compile(r"\b(landlord|rent|tax|taxes|deposit|bill|bills|insurance|form|visa|"
                          r"passport|bank|invoice|council|renew|ethics|contract|licen[cs]e|"
-                         r"paperwork|registration|mortgage|payslip|expenses?)\b", re.I)),
+                         r"paperwork|registration|mortgage|payslip|expenses?|extension|"
+                         r"mitigating|extenuating|enrol(?:ment)?|enroll(?:ment)?|tuition|"
+                         r"bursary|scholarship|accommodation|timetable|transcript|deferral|"
+                         r"disability|accessibility)\b", re.I)),
     ("work", re.compile(r"\b(thesis|chapter|literature|review|report|deck|slides?|supervisor|"
                         r"standup|stand-up|investors?|client|clients|meeting|bug|deploy\w*|code|"
                         r"presentation|survey|analysis|lecture|essay|paper|assignment|"
                         r"dissertation|onboarding|sprint|roadmap|proposal|references|"
-                        r"citations?|library|study|seminar|pitch|launch|backlog|ticket|"
-                        r"onboarding|dataset|experiment|manager|boss|colleagues?|team)\b", re.I)),
+                        r"citations?|library|study|seminar|tutorial|lab|practical|supervision|"
+                        r"viva|coursework|module|exams?|revision|revise|homework|reading|"
+                        r"bibliography|abstract|methodology|appendix|draft|proofread|notes|"
+                        r"flashcards|quiz|midterm|assessment|lecturer|professor|tutor|"
+                        r"research|academic|campus|university|pitch|launch|backlog|ticket|"
+                        r"dataset|experiment|manager|boss|colleagues?|team|"
+                        r"business\s+plan|hackathon|capture\s+the\s+flag)\b", re.I)),
     ("social", re.compile(r"\b(text|message|dm|dinner|party|friends?|birthday|coffee|drinks|"
                           r"lunch|brunch|wedding|catch up|hang out|call)\b", re.I)),
 ]
@@ -88,6 +102,11 @@ STRESS_CUES = [
     (re.compile(r"\b(?:hurry|rushed|rushing)\b", re.I), "rushed", 8),
     (re.compile(r"\bdeadline\b", re.I), "deadline", 6),
     (re.compile(r"\b(?:forgot|forgotten)\b", re.I), "forgot", 5),
+    (re.compile(r"\b(?:head|brain|mind)\s+(?:is|feels)\s+(?:spinning|fried|melted|a\s+mess)\b", re.I), "head spinning", 14),
+    (re.compile(r"\b(?:feels?|is|has\s+been)\s+(?:like\s+)?a\s+lot\b", re.I), "feels like a lot", 14),
+    (re.compile(r"\b(?:don'?t|do\s+not)\s+(?:even\s+)?know\s+where\s+to\s+(?:start|begin)\b", re.I), "unsure where to start", 12),
+    (re.compile(r"\b(?:so\s+tired|knackered|drained)\b", re.I), "drained", 8),
+    (re.compile(r"\bget\s+this\s+off\s+(?:my|our)\s+chest\b", re.I), "venting", 8),
 ]
 
 TONE_PANIC = re.compile(r"\bpanic\w*|\bcan'?t cope\b|\bfreak\w*|\blosing it\b", re.I)
@@ -101,9 +120,12 @@ HIGH_PRIORITY = re.compile(r"\b(important|critical|must|asap|urgent(?:ly)?|immed
 
 BIG_VERBS = {"write", "prepare", "plan", "research", "review", "analyse", "analyze", "finish",
              "build", "design", "draft", "revise", "complete", "create", "study", "present",
-             "launch", "organise", "organize", "summarise", "summarize", "run", "refactor"}
+             "launch", "organise", "organize", "summarise", "summarize", "run", "refactor",
+             "outline", "compile", "proofread", "memorise", "memorize"}
 BIG_NOUNS = re.compile(r"\b(chapter|report|analysis|presentation|slides?|proposal|plan|thesis|"
-                       r"essay|dissertation|deck|strategy|roadmap|project|review)\b", re.I)
+                       r"essay|dissertation|deck|strategy|roadmap|project|review|coursework|"
+                       r"assignment|paper|methodology|bibliography|revision|experiment|"
+                       r"assessment)\b", re.I)
 WHY_WORDS = re.compile(r"\b(because|so that|so i can|in order to|to (?:get|make|help|show|"
                        r"hit|meet|finish|submit|be|avoid|prove)|for the|for my|since)\b", re.I)
 HOW_WORDS = re.compile(r"\b(using|with|via|through|from|by (?:hand|email|phone)|"
@@ -121,5 +143,6 @@ STOPWORDS = {
 }
 
 EVENT_WORDS = {"call", "meeting", "appointment", "dentist", "doctor", "standup", "interview",
-               "lecture", "seminar", "class", "session", "demo", "lunch", "dinner", "coffee",
+               "lecture", "seminar", "tutorial", "lab", "practical", "supervision", "viva",
+               "class", "session", "demo", "lunch", "dinner", "coffee",
                "breakfast", "brunch", "sync", "webinar", "workshop", "exam"}

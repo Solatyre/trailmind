@@ -1,6 +1,8 @@
 """End-to-end checks against a running TrailMind server (Playwright, Chromium).
 
-Selectors are the data-testid contract agreed with companion-ui. Run with:
+Selectors are the data-testid contract from SPEC v1.2 (7-screen redesign). Tabs are
+tab-map, tab-tasks, tab-calendar, tab-drafts; `reveal()` finds whichever tab hosts a testid.
+Run with:
     python -m pytest tests -q -m e2e
 """
 from __future__ import annotations
@@ -9,7 +11,7 @@ import pathlib
 
 import pytest
 
-from tests.e2e.support import DEMO_KEYS, api_get, load_demo, new_ui, reveal
+from tests.e2e.support import DEMO_KEYS, api_get, go_home, load_demo, new_ui, reveal
 
 pytestmark = pytest.mark.e2e
 
@@ -18,10 +20,16 @@ expect = playwright_sync.expect
 
 AXE_PATH = pathlib.Path(__file__).resolve().parents[1] / "vendor" / "axe.min.js"
 TABS = '[data-testid^="tab-"]'
+TAB_TESTIDS = {"tab-map", "tab-tasks", "tab-calendar", "tab-drafts"}
 
 
 def _cards(page):
     return page.locator('[data-testid="task-card"]')
+
+
+def _check(page):
+    """The first task checkbox, revealed in whichever tab hosts it."""
+    return reveal(page, "task-check")
 
 
 # ---------------------------------------------------------------- demos populate views
@@ -32,8 +40,8 @@ def _cards(page):
 def test_demo_populates_cards_mindmap_and_radar(ui, key, min_cards):
     load_demo(ui.page, key)
     expect(_cards(ui.page).nth(min_cards - 1)).to_be_attached(timeout=15000)
-    expect(ui.page.locator('[data-testid="mindmap-node"]').first).to_be_attached()
-    expect(ui.page.locator('[data-testid="radar-item"]').first).to_be_attached()
+    expect(reveal(ui.page, "mindmap-node")).to_be_visible()
+    expect(reveal(ui.page, "radar-item")).to_be_visible()
 
 
 def test_all_demo_keys_have_buttons(ui):
@@ -45,7 +53,7 @@ def test_all_demo_keys_have_buttons(ui):
 def test_ticking_checkbox_marks_done_and_shows_confetti(ui):
     page = ui.page
     load_demo(page, "peak-district")
-    checkbox = page.locator('[data-testid="task-card"] input[type="checkbox"]').first
+    checkbox = _check(page)
     checkbox.check()
     expect(checkbox).to_be_checked()
     expect(page.locator('[data-testid="confetti"], .confetti').first).to_be_attached(timeout=3000)
@@ -61,8 +69,8 @@ def test_destress_mode_shows_exactly_three_items(ui):
 def test_resolve_overlaps_removes_amber_conflicts(ui):
     page = ui.page
     load_demo(page, "peak-district")
-    expect(page.locator('[data-testid="timeline-conflict"]').first).to_be_attached()
-    page.locator('[data-testid="resolve-overlaps"]').click()
+    expect(reveal(page, "timeline-conflict")).to_be_visible()
+    reveal(page, "resolve-overlaps").click()
     expect(page.locator('[data-testid="timeline-conflict"]')).to_have_count(0)
 
 
@@ -90,8 +98,11 @@ def test_qr_modal_renders_svg(ui):
 
 def test_unlock_toast_appears_on_even_dump_count(ui):
     page = ui.page
-    keys = DEMO_KEYS * 2
-    for key in keys:
+    companion = api_get("/api/companion")
+    if len(companion["unlocked"]) == len(companion["catalog"]):
+        pytest.skip("every catalog item is already unlocked in this database, so no unlock can happen")
+    for key in DEMO_KEYS * 2:
+        go_home(page)  # demo chips live on home; after a demo the page is on the workspace
         before = api_get("/api/companion")["dumps"]
         load_demo(page, key)
         after = api_get("/api/companion")["dumps"]
@@ -122,23 +133,40 @@ def test_hands_free_toggle_present(ui):
     expect(ui.page.locator('[data-testid="hands-free-toggle"]')).to_be_attached()
 
 
-def test_four_views_are_reachable(ui):
-    tabs = ui.page.locator(TABS)
-    assert tabs.count() >= 4
-    for i in range(tabs.count()):
-        tabs.nth(i).click()
+# The workspace tab bar is only shown at narrow widths (desktop shows every panel), so tab
+# navigation is exercised in a phone-width context.
+PHONE = {"width": 390, "height": 844}
+
+
+def test_four_tabs_are_reachable(browser):
+    handle = new_ui(browser, viewport=PHONE)
+    page = handle.page
+    try:
+        load_demo(page, "peak-district")
+        tabs = page.locator(TABS)
+        testids = {tabs.nth(i).get_attribute("data-testid") for i in range(tabs.count())}
+        assert testids == TAB_TESTIDS, f"workspace tabs must be exactly {sorted(TAB_TESTIDS)}, got {sorted(testids)}"
+        for i in range(tabs.count()):
+            tabs.nth(i).click()
+            expect(tabs.nth(i)).to_have_attribute("aria-selected", "true")
+    finally:
+        handle.context.close()
 
 
 # ---------------------------------------------------------------- offline
-def test_zero_external_requests_across_views_and_modals(ui):
-    page = ui.page
-    load_demo(page, "thesis-sprint")
-    for i in range(page.locator(TABS).count()):
-        page.locator(TABS).nth(i).click()
-    for testid in ("qr-open", "wardrobe-open"):
-        page.locator(f'[data-testid="{testid}"]').click()
-        page.keyboard.press("Escape")
-    assert ui.external == [], f"external requests attempted: {ui.external}"
+def test_zero_external_requests_across_views_and_modals(browser):
+    handle = new_ui(browser, viewport=PHONE)
+    page = handle.page
+    try:
+        load_demo(page, "thesis-sprint")
+        for i in range(page.locator(TABS).count()):
+            page.locator(TABS).nth(i).click()
+        for testid in ("qr-open", "wardrobe-open"):
+            page.locator(f'[data-testid="{testid}"]').click()
+            page.keyboard.press("Escape")
+        assert handle.external == [], f"external requests attempted: {handle.external}"
+    finally:
+        handle.context.close()
 
 
 # ---------------------------------------------------------------- layout at 320px
@@ -176,7 +204,7 @@ def test_reduced_motion_disables_confetti_and_infinite_animation(browser):
             }).map(el => el.className || el.tagName)"""
         )
         assert infinite == [], f"infinite animations under reduced motion: {infinite}"
-        page.locator('[data-testid="task-card"] input[type="checkbox"]').first.check()
+        _check(page).check()
         page.wait_for_timeout(800)
         expect(page.locator('[data-testid="confetti"], .confetti')).to_have_count(0)
     finally:
@@ -307,5 +335,3 @@ def test_axe_core_serious_and_critical(ui):
     )
     bad = [(v["id"], v["impact"], v["help"]) for v in violations if v["impact"] in ("serious", "critical")]
     assert bad == [], f"axe serious/critical violations: {bad}"
-
-

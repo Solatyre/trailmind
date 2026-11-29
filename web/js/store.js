@@ -5,6 +5,7 @@ export const state = {
   companion: null,     // GET /api/companion
   dismissedGaps: new Set(),
   localNodes: {},      // dumpId -> [{id, label}] (fallback when POST /tasks is not loaded)
+  confirmSpeechDumpId: null,
 };
 
 const listeners = new Set();

@@ -398,11 +398,11 @@ export function createMascot(host, opts = {}) {
     react(cue) {
       if (!cue) return;
       clearTimeout(cueTimer);
-      el.classList.remove('react-nod', 'react-perk', 'react-empathy', 'react-bounce');
+      el.classList.remove('react-nod', 'react-perk', 'react-empathy', 'react-bounce', 'react-think');
       void el.getBoundingClientRect(); // restart CSS keyframe cleanly
       el.classList.add(`react-${cue}`);
       host.dataset.tone = cue === 'empathy' ? 'empathy' : (cue === 'perk' || cue === 'bounce' ? 'lively' : 'warm');
-      const dur = cue === 'empathy' ? 1600 : cue === 'perk' ? 950 : 720;
+      const dur = cue === 'empathy' ? 1600 : cue === 'think' ? 1800 : cue === 'perk' ? 950 : 720;
       cueTimer = setTimeout(() => {
         el.classList.remove(`react-${cue}`);
         if (cur.state !== 'listening') host.dataset.tone = '';

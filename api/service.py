@@ -10,12 +10,12 @@ import zlib
 from datetime import datetime
 from typing import Dict, List, Optional, Set
 
-from . import db, qr, schedule
-from .drafts import build_draft
+from . import db, qr, schedule, stt_context
+from .drafts import build_draft, has_comm_intent
 from .errors import ApiError, invalid, not_found
 from .nlp import timeparse as tp
 from .nlp.gaps import detect_gaps
-from .nlp.mindmap import build_mindmap, select_top3
+from .nlp.mindmap import build_mindmap, select_top3, task_group
 from .nlp.models import G, ISO_FMT, T, sort_gaps
 from .nlp.parser import categorise, normalise, parse_tasks
 from .nlp.stress import level_for, score_stress
@@ -32,18 +32,47 @@ def stress_of(transcript: str) -> dict:
     return score_stress(normalise(transcript))
 
 
+def _resolve_mode(requested: Optional[str], tasks: List[T], stress: dict,
+                  voice_stress: Optional[int] = None) -> str:
+    if requested in ("babble", "vent"):
+        return requested
+    overwhelmed = stress["level"] == "overwhelmed" or (voice_stress is not None and voice_stress >= 65)
+    if overwhelmed and len(tasks) <= 1:
+        return "vent"
+    return "babble"
+
+
+def _validation_line(mode: str, stress: dict) -> str:
+    if mode == "vent":
+        return "That sounds like a lot to carry at once, so let's separate what you can actually control right now."
+    if stress["level"] == "overwhelmed":
+        return "There is a lot on your plate here, so we can take it one small step at a time."
+    if stress["level"] == "elevated":
+        return "A few things are competing for attention, so let's line up the first step."
+    return "Everything is laid out clearly so you can pick where to start."
+
+
 # ---------- assembling Dump JSON ----------
 
 def assemble(dump_id: int, title: str, transcript: str, created_at: str,
-             tasks: List[T], gaps: List[G]) -> dict:
+             tasks: List[T], gaps: List[G], mode: str = "babble") -> dict:
     gaps = sort_gaps(gaps)
     for t in tasks:
         t.gap_ids = [g.id for g in gaps if not g.resolved and t.id in g.task_ids]
     stress = stress_of(transcript)
+    task_dicts = []
+    for t in tasks:
+        d = t.public()
+        if mode == "vent":
+            d["group"] = task_group(t)
+        task_dicts.append(d)
+    draft_task_ids = [t.id for t in tasks if has_comm_intent(t.text)]
     return {
         "id": dump_id, "title": title, "transcript": transcript, "created_at": created_at,
-        "tasks": [t.public() for t in tasks], "gaps": [g.public() for g in gaps],
-        "stress": stress, "mindmap": build_mindmap(tasks, gaps, stress),
+        "mode": mode, "validation": _validation_line(mode, stress),
+        "draft_task_ids": draft_task_ids,
+        "tasks": task_dicts, "gaps": [g.public() for g in gaps],
+        "stress": stress, "mindmap": build_mindmap(tasks, gaps, stress, mode=mode, title=title),
         "top3": select_top3(tasks),
     }
 
@@ -52,25 +81,31 @@ def dump_json(conn, dump_id: int) -> dict:
     row = db.get_dump_row(conn, dump_id)
     if row is None:
         raise not_found("dump")
+    mode = row["mode"] if "mode" in row.keys() else "babble"
     return assemble(row["id"], row["title"], row["transcript"], row["created_at"],
-                    db.get_tasks(conn, dump_id), db.get_gaps(conn, dump_id))
+                    db.get_tasks(conn, dump_id), db.get_gaps(conn, dump_id), mode=mode)
 
 
-def preview(conn, dump_id: int, transcript: str, now: Optional[datetime]) -> dict:
+def preview(conn, dump_id: int, transcript: str, now: Optional[datetime],
+            mode: Optional[str] = None) -> dict:
     title, created = "Live preview", None
     anchor = now
+    stored_mode = None
     if dump_id:
         row = db.get_dump_row(conn, dump_id)
         if row is None:
             raise not_found("dump")
         title, created = row["title"], row["created_at"]
         anchor = anchor or tp.parse_iso(row["anchor"])
+        stored_mode = row["mode"] if "mode" in row.keys() else None
     anchor = anchor or server_now()
-    tasks, _ = parse_tasks(transcript, anchor)
+    tasks, stress = parse_tasks(transcript, anchor)
+    effective_mode = _resolve_mode(mode or stored_mode, tasks, stress)
     gaps = detect_gaps(tasks)
     for i, g in enumerate(gaps, 1):
         g.id = i
-    return assemble(dump_id, title, transcript, created or anchor.strftime(ISO_FMT), tasks, gaps)
+    return assemble(dump_id, title, transcript, created or anchor.strftime(ISO_FMT),
+                    tasks, gaps, mode=effective_mode)
 
 
 # ---------- gaps ----------
@@ -100,15 +135,20 @@ def sync_gaps(conn, dump_id: int) -> None:
 # ---------- create / list / get ----------
 
 def create_dump(conn, transcript: str, title: Optional[str], anchor: datetime,
-                voice_stress: Optional[int] = None) -> dict:
-    tasks, _ = parse_tasks(transcript, anchor)
+                voice_stress: Optional[int] = None, mode: Optional[str] = None) -> dict:
+    tasks, stress = parse_tasks(transcript, anchor)
+    effective_mode = _resolve_mode(mode, tasks, stress, voice_stress)
+    if effective_mode == "vent":
+        can_do = [t for t in tasks if task_group(t) == "what_i_can_do"]
+        if can_do and not any(t.priority == 1 for t in can_do):
+            can_do[0].priority = 1
     if voice_stress is not None and voice_stress >= 55:
         for t in tasks[:3]:
             if t.priority > 1:
                 t.priority = 1
     title = (title or "").strip() or f"Brain dump {anchor:%a %d %b}"
     iso = anchor.strftime(ISO_FMT)
-    dump_id = db.insert_dump(conn, title, transcript, iso, iso)
+    dump_id = db.insert_dump(conn, title, transcript, iso, iso, mode=effective_mode)
     db.insert_tasks(conn, dump_id, tasks)
     sync_gaps(conn, dump_id)
     unlocked = db.record_dump(conn)
@@ -184,7 +224,13 @@ def patch_task(conn, task_id: int, patch, now: Optional[datetime]) -> dict:
             has_time = "T" in raw or " " in raw
             fields.update(when_iso=dt.strftime(ISO_FMT), timed=has_time,
                           when_label=tp.label_for(dt, anchor, has_time))
+    learn: List[str] = []
+    for k in ("text", "who"):
+        if k in fields and fields[k] and fields[k] != getattr(task, k):
+            learn += stt_context.learned_words(getattr(task, k) or "", fields[k])
     db.update_task(conn, task_id, **fields)
+    if learn:
+        db.vocab_learn(conn, learn)
     sync_gaps(conn, dump_id)
     tasks = db.get_tasks(conn, dump_id)
     gaps = db.get_gaps(conn, dump_id)
@@ -195,10 +241,10 @@ def patch_task(conn, task_id: int, patch, now: Optional[datetime]) -> dict:
 
 # ---------- schedule ----------
 
-def schedule_for(conn, dump_id: int) -> dict:
+def schedule_for(conn, dump_id: int, now: Optional[datetime] = None) -> dict:
     if db.get_dump_row(conn, dump_id) is None:
         raise not_found("dump")
-    return schedule.schedule_json(db.get_tasks(conn, dump_id))
+    return schedule.schedule_json(db.get_tasks(conn, dump_id), _anchor_for(conn, dump_id, now))
 
 
 def resolve(conn, dump_id: int, now: Optional[datetime], pinned: Optional[Set[int]] = None) -> dict:
@@ -212,6 +258,7 @@ def resolve(conn, dump_id: int, now: Optional[datetime], pinned: Optional[Set[in
         db.update_task(conn, tid, when_iso=new_start.strftime(ISO_FMT), timed=True,
                        when_label=tp.label_for(new_start, anchor, True))
     sync_gaps(conn, dump_id)
+    final = final + schedule.booking_blocks(db.get_tasks(conn, dump_id), final, anchor)
     return {
         "blocks": schedule.blocks_json(final),
         "moved": [{"task_id": tid, "from_iso": a.strftime(ISO_FMT), "to_iso": b.strftime(ISO_FMT)}

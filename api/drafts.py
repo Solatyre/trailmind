@@ -25,6 +25,17 @@ _LEAD_CHANNEL = re.compile(
 _DUE = re.compile(r",?\s*(?:and\s+)?(?:it'?s|which is|that is|this is|is|are)?\s*due.*$", re.I)
 _ABOUT = re.compile(r"\b(?:about|regarding|concerning|re)\s+(.+)$", re.I)
 _FILLER_LEAD = re.compile(r"^(?:i have an?|i've got an?|i got an?|i've an?|i have|there'?s an?)\s+", re.I)
+_EXPLICIT_COMM_RE = re.compile(
+    r"\b(?:email|e-mail|text|sms|message|msg|write\s+to|reply\s+to|dm)\b",
+    re.I,
+)
+
+
+def has_comm_intent(text: str) -> bool:
+    """True only when the task explicitly mentions sending an email, text, message, or reply."""
+    return bool(_EXPLICIT_COMM_RE.search(text or ""))
+
+
 def _label(t: T) -> str:
     lab = t.when_label or ""
     return re.sub(r"^(.*?) (\d{2}:\d{2})$", r"\1 at \2", lab)
@@ -42,7 +53,7 @@ def _tidy_topic(topic: str) -> str:
     topic = _AT_NUM.sub("", _TIME_PHRASE.sub("", topic))
     topic = re.sub(r"\s+", " ", topic).strip(" ,.;-")
     topic = re.sub(r"(?:with|about|to|for|by|at|on)$", "", topic, flags=re.I).strip(" ,.;-")
-    return re.sub(r"^(?:to|with|about)\s+", "", topic, flags=re.I)
+    return re.sub(r"^(?:to|with|about|for)\s+", "", topic, flags=re.I)
 
 
 def topic_of(t: T) -> str:
@@ -94,9 +105,9 @@ def _compose(t: T, tone: str):
         when = (f"I'm aiming for {label}." if label else "")
         ask = ("Does that still work for you?" if (event and label)
                else ("Does that work for you?" if label else "When would suit you?"))
-        body = f"{hi}\n\nHope you're doing well! I'm getting in touch about {topic}. {when} {ask}\n\nThanks so much!"
-        sms = f"Hi {name}! " if name else "Hi! "
-        sms += f"Quick one about {topic}. {when} {ask}"
+        body = f"{hi}\n\nI'm getting in touch about {topic}. {when} {ask}\n\nThanks,"
+        sms = f"Hi {name}, " if name else "Hi, "
+        sms += f"quick note about {topic}. {when} {ask}"
     elif tone == "concise":
         subject = f"Re: {cap}"
         hi = f"Hi {name}," if name else "Hello,"

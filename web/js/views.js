@@ -7,7 +7,7 @@ import { mascot } from './companion.js';
 import { icon } from './icons.js';
 import { burst } from './confetti.js';
 import { createRecognizer, voiceSupport } from './voice.js';
-import { toast, errorToast, announce, copyText } from './ui.js';
+import { toast, errorToast, announce, copyText, setStream } from './ui.js';
 
 let tableView = false;
 let draftTone = 'friendly';
@@ -58,6 +58,41 @@ export function renderMapChrome(mm, actions) {
     pill.textContent = `⚠ ${conflictCount} ${conflictCount === 1 ? 'item overlaps' : 'items overlap'}`;
   }
 
+  const legend = $('#mm-legend');
+  if (legend) {
+    clear(legend);
+    const CAT_LABELS = {
+      work: 'Work',
+      study: 'Study',
+      idea: 'Idea',
+      errand: 'Errand',
+      health: 'Health',
+      admin: 'Admin',
+      social: 'Social',
+      personal: 'Personal',
+    };
+    const seen = [];
+    if (dump && dump.tasks) {
+      for (const t of dump.tasks) {
+        const c = t.category;
+        if (c && CAT_LABELS[c] && !seen.includes(c)) seen.push(c);
+      }
+    }
+    legend.hidden = seen.length === 0 && conflictCount === 0;
+    for (const c of seen) {
+      legend.appendChild(h('span', { class: `mm-legend-item mm-cat-${c}` },
+        h('span', { class: 'mm-legend-dot', 'aria-hidden': 'true' }),
+        CAT_LABELS[c],
+      ));
+    }
+    if (conflictCount > 0) {
+      legend.appendChild(h('span', { class: 'mm-legend-item is-conflict' },
+        h('span', { class: 'mm-legend-dot', 'aria-hidden': 'true' }),
+        'Clash',
+      ));
+    }
+  }
+
   const dockMascot = $('#mm-dock-mascot');
   if (dockMascot) {
     clear(dockMascot);
@@ -71,6 +106,43 @@ function renderFollowup(actions) {
   const host = $('#followup');
   if (!host) return;
   clear(host);
+
+  if (state.dump && state.confirmSpeechDumpId === state.dump.id) {
+    const confirmBubble = h('div', { class: 'speech-bubble', 'data-testid': 'mindmap-confirm' },
+      h('p', { class: 'fu-kicker', text: 'Quick check' }),
+      h('p', { class: 'fu-q', text: 'Does everything look right?' }),
+      h('div', { class: 'fu-actions' },
+        h('button', {
+          type: 'button',
+          class: 'pill pill-dark pill-sm',
+          'data-testid': 'mindmap-confirm-yes',
+          onclick: () => {
+            state.confirmSpeechDumpId = null;
+            announce('Plan confirmed.');
+            renderFollowup(actions);
+            if (!openGaps().length) toast('All set. Your plan is ready.', { tone: 'ok' });
+          },
+        }, '✓ Yes, looks good'),
+        h('button', {
+          type: 'button',
+          class: 'pill pill-white pill-sm',
+          'data-testid': 'mindmap-confirm-no',
+          onclick: () => {
+            state.confirmSpeechDumpId = null;
+            renderFollowup(actions);
+            toast('Double-click or press Enter on any bubble to edit it.', { tone: 'info' });
+            const firstTask = $('[data-testid="mindmap-node"][data-node^="t:"]');
+            if (firstTask) {
+              firstTask.focus({ preventScroll: true });
+            }
+          },
+        }, '✎ No, let me fix it'),
+      ),
+    );
+    host.appendChild(confirmBubble);
+    return;
+  }
+
   const gaps = openGaps().filter((g) => !state.dismissedGaps.has(g.id));
   if (!gaps.length) {
     const allOpen = openGaps();
@@ -86,17 +158,25 @@ function renderFollowup(actions) {
   const g = gaps.find((x) => ['who', 'when', 'why', 'how'].includes(x.kind)) || gaps[0];
   let showReplyBox = false;
   const replyWrap = h('div', { class: 'fu-reply', hidden: true });
-  const input = h('input', { type: 'text', class: 'fu-input', placeholder: 'Type or speak your answer…', 'aria-label': 'Answer follow-up question', maxlength: 500 });
+  const input = h('input', {
+    type: 'text',
+    class: 'fu-input',
+    placeholder: g.kind === 'when' ? 'Type a date, timeframe (e.g. 2 weeks), or speak…' : 'Type or speak your answer…',
+    'aria-label': 'Answer follow-up question',
+    maxlength: 500,
+  });
 
   async function submitAnswer(val) {
     const text = (val || '').trim();
     if (!text) return;
+    setStream('saving');
     try {
       const updated = await api.answer(state.dump.id, g.id, text);
       announce('Got it, updated your plan.');
       toast('Plan updated.', { tone: 'ok' });
       await actions.applyDump(updated);
     } catch (err) {
+      setStream('idle');
       errorToast(err);
     }
   }
@@ -122,10 +202,13 @@ function renderFollowup(actions) {
       if (voiceSupport().stt) {
         if (activeRec) { activeRec.stop(); activeRec = null; }
         replyBtn.textContent = 'Listening…';
+        const typedBefore = input.value.trim();
         activeRec = createRecognizer({
           continuous: false,
+          priorText: typedBefore,
+          dumpId: () => (state.dump ? state.dump.id : null),
           onInterim: (t) => { input.value = t; },
-          onFinal: (t) => { input.value = t; submitAnswer(t); },
+          onFinal: (t) => { const full = typedBefore ? `${typedBefore} ${t}` : t; input.value = full; submitAnswer(full); },
           onEnd: () => { replyBtn.textContent = '🎙️ Reply Aloud'; activeRec = null; },
           onError: () => { replyBtn.textContent = '🎙️ Reply Aloud'; activeRec = null; },
         });
@@ -159,6 +242,7 @@ export function renderTasksCard(actions) {
 
   const tasks = sortedTasks(dump);
   const doneCount = tasks.filter((t) => t.status === 'done').length;
+  const openCount = tasks.length - doneCount;
   const stressed = dump.stress && dump.stress.level && dump.stress.level !== 'calm';
 
   const switcher = h('div', { class: 'export-pills', role: 'group', 'aria-label': 'Table and export tools' },
@@ -168,8 +252,8 @@ export function renderTasksCard(actions) {
       'aria-pressed': String(tableView),
       onclick: () => { tableView = !tableView; renderTasksCard(actions); },
     }, tableView ? 'List' : 'Table'),
-    h('a', { class: 'pill pill-ghost pill-xs', href: api.exportUrl(dump.id, 'csv'), download: '', 'data-testid': 'export-csv' }, 'CSV'),
-    h('a', { class: 'pill pill-ghost pill-xs', href: api.exportUrl(dump.id, 'md'), download: '', 'data-testid': 'export-md' }, 'MD'),
+    h('a', { class: 'pill pill-ghost pill-xs', href: api.exportUrl(dump.id, 'csv'), download: '', 'data-testid': 'export-csv', title: 'Download CSV spreadsheet' }, 'CSV'),
+    h('a', { class: 'pill pill-ghost pill-xs', href: api.exportUrl(dump.id, 'md'), download: '', 'data-testid': 'export-md', title: 'Download Markdown table for Notion or Obsidian' }, 'MD'),
   );
 
   const peek = h('div', { class: 'peek-mascot', 'aria-hidden': 'true' },
@@ -178,12 +262,23 @@ export function renderTasksCard(actions) {
 
   const head = h('div', { class: 'card-head' },
     h('div', { class: 'card-head-left' },
-      h('span', { class: 'badge badge-sage' }, '✓ Checklist'),
+      h('span', { class: 'badge badge-sage' }, 'Next Steps'),
       h('span', { class: 'card-count', text: `${doneCount}/${tasks.length}` }),
     ),
     h('div', { class: 'card-head-right' }, switcher, peek),
   );
   host.appendChild(head);
+
+  if (openCount > 0 && actions.openDestress) {
+    host.appendChild(h('div', { class: 'tasks-cta-row' },
+      h('button', {
+        type: 'button',
+        class: 'pill pill-dark pill-sm tasks-cta-btn',
+        'data-testid': 'start-breakdown-btn',
+        onclick: () => actions.openDestress(),
+      }, h('span', { class: 'g', 'aria-hidden': 'true' }, '✨'), `Break Down & Start (${openCount} to go)`),
+    ));
+  }
 
   if (stressed) {
     const voiceNote = dump.stress && dump.stress.voice_detected
@@ -233,9 +328,21 @@ export function renderTasksCard(actions) {
     const cb = taskCheckbox(t, actions);
     const meta = [];
     if (t.who) meta.push(h('span', { class: 'meta-chip', text: t.who }));
-    if (t.when_label) meta.push(h('span', { class: 'meta-chip', text: t.when_label }));
+    if (t.status !== 'done') {
+      meta.push(taskTimeframeControl(t, actions));
+    } else if (t.when_label) {
+      meta.push(h('span', { class: 'meta-chip', text: t.when_label }));
+    }
     if (t.priority === 1 && t.status !== 'done') {
       meta.push(h('span', { class: 'tag-high', text: '⚠ High Priority' }));
+    }
+    if (t.status !== 'done' && actions.openDestress) {
+      meta.push(h('button', {
+        type: 'button',
+        class: 'pill pill-ghost pill-xs task-start-btn',
+        'aria-label': `Break down and start "${t.text}"`,
+        onclick: () => actions.openDestress(t.id),
+      }, '✨ Start'));
     }
     return h('li', { class: `task-row${t.status === 'done' ? ' is-done' : ''}`, 'data-testid': 'task-card', 'data-task': t.id },
       cb,
@@ -248,12 +355,74 @@ export function renderTasksCard(actions) {
   host.appendChild(list);
 }
 
+function localIsoPlusDays(days, hour = 17) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(hour)}:00:00`;
+}
+
+function taskTimeframeControl(t, actions) {
+  const wrap = h('span', { class: 'meta-timeframe' });
+  const dateInput = h('input', {
+    type: 'date',
+    class: 'meta-date',
+    hidden: true,
+    'aria-label': `Custom due date for "${t.text}"`,
+    onchange: async () => {
+      if (!dateInput.value) return;
+      try {
+        await api.patchTask(t.id, { when_iso: `${dateInput.value}T17:00:00` });
+        toast('Due date updated.', { tone: 'ok' });
+        await actions.refreshDump();
+      } catch (err) { errorToast(err); }
+    },
+  });
+
+  const sel = h('select', {
+    class: 'meta-select',
+    'aria-label': `Timeframe and urgency for "${t.text}"`,
+    onchange: async () => {
+      const v = sel.value;
+      if (v === 'custom') {
+        dateInput.hidden = false;
+        dateInput.focus();
+        return;
+      }
+      dateInput.hidden = true;
+      const presets = {
+        today: { when_iso: localIsoPlusDays(0, 17), priority: 1, msg: 'Set to Today (Urgent).' },
+        week: { when_iso: localIsoPlusDays(7, 17), priority: 2, msg: 'Set to This week (7 days).' },
+        two_weeks: { when_iso: localIsoPlusDays(14, 17), priority: 2, msg: 'Set to 2 weeks.' },
+        month: { when_iso: localIsoPlusDays(30, 17), priority: 3, msg: 'Set to This month (30 days).' },
+      };
+      const pick = presets[v];
+      if (!pick) return;
+      try {
+        await api.patchTask(t.id, { when_iso: pick.when_iso, priority: pick.priority });
+        toast(pick.msg, { tone: 'ok' });
+        await actions.refreshDump();
+      } catch (err) { errorToast(err); }
+    },
+  },
+    h('option', { value: '' }, t.when_label ? `📅 ${t.when_label}` : '⏱ Set timeframe…'),
+    h('option', { value: 'today' }, 'Today (Urgent)'),
+    h('option', { value: 'week' }, 'This week (7 days)'),
+    h('option', { value: 'two_weeks' }, '2 weeks'),
+    h('option', { value: 'month' }, 'This month (30 days)'),
+    h('option', { value: 'custom' }, 'Custom date…'),
+  );
+  wrap.append(sel, dateInput);
+  return wrap;
+}
+
 function taskCheckbox(t, actions) {
   const id = `chk-${t.id}`;
   const input = h('input', {
     type: 'checkbox',
     id,
     class: 'task-check',
+    'data-testid': 'task-check',
     checked: t.status === 'done',
     'aria-label': `Mark "${t.text}" as ${t.status === 'done' ? 'to do' : 'done'}`,
     onchange: async (ev) => {
@@ -263,7 +432,7 @@ function taskCheckbox(t, actions) {
         await api.patchTask(t.id, { status: next });
         if (next === 'done') {
           burst(rect.left + rect.width / 2, rect.top + rect.height / 2, 75);
-          toast('Task done! Nice one.', {
+          toast('Task done.', {
             tone: 'ok',
             timeout: 2600,
             mascotEl: mascot(look({ state: 'waving', size: 32, face: true, decorative: true })),
@@ -296,7 +465,7 @@ export function renderCalendarCard(actions) {
     h('div', { class: 'card-head-left' },
       h('span', { class: 'badge badge-amber' }, '📅 Calendar'),
     ),
-    h('a', { class: 'pill pill-ghost pill-xs', href: api.exportUrl(dump.id, 'ics'), download: '', 'data-testid': 'export-ics' }, '+ Download .ics'),
+    h('a', { class: 'pill pill-ghost pill-xs', href: api.exportUrl(dump.id, 'ics'), download: '', 'data-testid': 'export-ics', title: 'Download .ics calendar file for Apple, Google, or Outlook' }, '+ Download .ics'),
   ));
 
   // Overlap alert card
@@ -333,11 +502,13 @@ export function renderCalendarCard(actions) {
         h('button', {
           type: 'button', class: 'pill pill-white pill-sm',
           onclick: async () => {
+            setStream('saving');
             try {
               const updated = await api.answer(dump.id, c.id, opt);
               toast(`Set to ${opt}.`, { tone: 'ok' });
               await actions.applyDump(updated);
             } catch (err) {
+              setStream('idle');
               errorToast(err);
             }
           },
@@ -391,16 +562,34 @@ export function renderCalendarCard(actions) {
 // ---------------------------------------------------------------- Draft Card
 export async function renderDraftCard() {
   const host = $('#card-draft');
+  const tab = $('#tab-drafts');
   const dump = state.dump;
   if (!host || !dump) return;
   clear(host);
 
   const tasks = dump.tasks || [];
-  const comms = tasks.filter(isCommsTask);
-  const pool = comms.length ? comms : tasks;
+  const hasGating = Array.isArray(dump.draft_task_ids);
+  const gatedIds = hasGating ? new Set(dump.draft_task_ids) : null;
+  const pool = hasGating
+    ? tasks.filter((t) => gatedIds.has(t.id))
+    : (() => { const comms = tasks.filter(isCommsTask); return comms.length ? comms : tasks; })();
+
+  if (hasGating && pool.length === 0) {
+    host.hidden = true;
+    if (tab) tab.hidden = true;
+    const grid = $('#ws-grid');
+    if (grid && grid.dataset.tab === 'drafts') {
+      const mapTab = $('#tab-map');
+      if (mapTab) mapTab.click();
+    }
+    return;
+  }
+
+  host.hidden = false;
+  if (tab) tab.hidden = false;
   if (!pool.length) {
-    host.appendChild(h('div', { class: 'card-head' }, h('span', { class: 'badge badge-sky' }, '✉ Draft')));
-    host.appendChild(h('p', { class: 'muted', text: 'Mention emailing or texting someone and a draft will appear here.' }));
+    host.appendChild(h('div', { class: 'card-head' }, h('span', { class: 'badge badge-sky' }, 'Ready to Send')));
+    host.appendChild(h('p', { class: 'muted', text: 'Mention emailing or texting someone and a message will appear here.' }));
     return;
   }
 
@@ -419,7 +608,7 @@ export async function renderDraftCard() {
   );
 
   host.appendChild(h('div', { class: 'card-head' },
-    h('div', { class: 'card-head-left' }, h('span', { class: 'badge badge-sky' }, '✉ Draft')),
+    h('div', { class: 'card-head-left' }, h('span', { class: 'badge badge-sky' }, 'Ready to Send')),
     toneBar,
   ));
 

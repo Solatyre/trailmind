@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Dict, Iterable, List, Optional, Set
 
-from .nlp.models import ISO_FMT, T
+from .nlp.models import ISO_FMT, T, is_booking
 from .nlp.timeparse import parse_iso
 
 DAY_START_H = 9
@@ -23,12 +23,50 @@ class Block:
 
 
 def build_blocks(tasks: Iterable[T]) -> List[Block]:
+    """Blocks for plain timed tasks only (booking-style tasks are placed by booking_blocks)."""
     out = []
     for t in tasks:
-        if t.status == "todo" and t.when_iso and t.timed:
+        if t.status == "todo" and t.when_iso and t.timed and not is_booking(t):
             s = parse_iso(t.when_iso)
             out.append(Block(t.id, s, s + timedelta(minutes=t.duration_min), t.priority))
     out.sort(key=lambda b: (b.start, b.task_id))
+    return out
+
+
+def _first_open(day: datetime, before: Optional[datetime], dur: timedelta,
+                placed: List[Block]) -> Optional[datetime]:
+    cur = day.replace(hour=DAY_START_H, minute=0, second=0, microsecond=0)
+    limit = day.replace(hour=DAY_END_H, minute=0, second=0, microsecond=0)
+    while cur + dur <= limit:
+        if before is not None and cur + dur > before:
+            return None
+        if _free(cur, dur, placed):
+            return cur
+        cur += timedelta(minutes=GRID_MIN)
+    return None
+
+
+def booking_blocks(tasks: Iterable[T], placed: List[Block],
+                   anchor: Optional[datetime] = None) -> List[Block]:
+    """15-minute 'do it' blocks for booking tasks: first open slot before the referenced time,
+    else the first open slot on the anchor day. They never clash with `placed` or each other."""
+    dur = timedelta(minutes=GRID_MIN)
+    taken = list(placed)
+    out: List[Block] = []
+    bookings = [t for t in tasks if t.status == "todo" and t.when_iso and is_booking(t)]
+    bookings.sort(key=lambda t: (t.when_iso, t.id))
+    for t in bookings:
+        ref = parse_iso(t.when_iso)
+        start = _first_open(ref, ref, dur, taken)
+        if start is None and anchor is not None:
+            start = _first_open(anchor, None, dur, taken)
+        if start is None:
+            start = _first_open(ref, None, dur, taken)
+        if start is None:
+            start = ref
+        b = Block(t.id, start, start + dur, t.priority)
+        taken.append(b)
+        out.append(b)
     return out
 
 
@@ -51,9 +89,10 @@ def blocks_json(blocks: List[Block]) -> List[dict]:
     ]
 
 
-def schedule_json(tasks: Iterable[T]) -> dict:
+def schedule_json(tasks: Iterable[T], anchor: Optional[datetime] = None) -> dict:
+    tasks = list(tasks)
     blocks = build_blocks(tasks)
-    out = blocks_json(blocks)
+    out = blocks_json(blocks + booking_blocks(tasks, blocks, anchor))
     return {"blocks": out, "conflicts": sum(1 for b in out if b["conflict"])}
 
 

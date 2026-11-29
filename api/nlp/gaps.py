@@ -7,15 +7,20 @@ from typing import Dict, List, Optional, Set
 
 from . import lexicon as L
 from . import timeparse as tp
-from .models import G, T, sort_gaps
+from .models import G, T, is_booking, sort_gaps
 from .parser import first_verb
 
 
-def short(text: str, n: int = 40) -> str:
+def short(text: str, n: int = 28) -> str:
     t = re.sub(r"\s+", " ", text).strip(" .,!?")
     t = re.sub(r"^(?:i have an? )", "", t, flags=re.I)
     t = t[:1].lower() + t[1:] if t[:2].islower() or not t[1:2].isupper() else t
-    return t if len(t) <= n else t[: n - 1].rstrip() + "…"
+    if len(t) <= n:
+        return t
+    cut = t[: n - 1].rstrip()
+    if " " in cut and not t[n - 1 : n].isspace():
+        cut = cut.rsplit(" ", 1)[0].rstrip()
+    return cut + "…"
 
 
 def deliverable_key(t: T) -> Set[str]:
@@ -41,7 +46,7 @@ def interval(t: T):
 
 
 def find_overlaps(tasks: List[T]) -> List[tuple]:
-    timed = [t for t in tasks if t.status == "todo" and t.when_iso and t.timed]
+    timed = [t for t in tasks if t.status == "todo" and t.when_iso and t.timed and not is_booking(t)]
     timed.sort(key=lambda t: (t.when_iso, t.id))
     out = []
     for i, a in enumerate(timed):
@@ -79,20 +84,20 @@ def detect_gaps(tasks: List[T]) -> List[G]:
     gaps: List[G] = []
     todo = [t for t in tasks if t.status == "todo"]
     for a, b in find_overlaps(tasks):
-        sa, sb = short(a.text), short(b.text)
+        sa, sb = short(a.text, 22), short(b.text, 22)
         if sa.lower() == sb.lower():
             sb += " (2)"
         gaps.append(G(
             "overlap", [a.id, b.id],
-            f"\"{sa}\" and \"{sb}\" both start around {tp.parse_iso(a.when_iso):%H:%M} and clash. Which one comes first?",
-            [sa, sb, "Move one for me"],
+            f'"{sa}" and "{sb}" clash at {tp.parse_iso(a.when_iso):%H:%M}. Which stays put?',
+            [f"Keep {sa}", f"Keep {sb}", "Move one later"],
         ))
     for a, b in find_contradictions(tasks):
         names = _day_names(a, b)
         gaps.append(G(
             "contradiction", [a.id, b.id],
-            f"You said \"{short(a.text)}\" is for {names[0]} but also {names[1]}. Which day is right?",
-            names,
+            f'Is "{short(a.text, 26)}" due {names[0]} or {names[1]}?',
+            [f"Due on {names[0]}", f"Due on {names[1]}"],
         ))
     people: List[str] = []
     for t in todo:
@@ -104,13 +109,13 @@ def detect_gaps(tasks: List[T]) -> List[G]:
         verb = first_verb(t.text)
         if (not t.who and verb in L.COMM_VERBS
                 and not any(w in L.ORG_WORDS for w in re.findall(r"[a-z]+", t.text.lower()))):
-            gaps.append(G("who", [t.id], f"Who is \"{short(t.text)}\" for?", people[:4] or None))
+            gaps.append(G("who", [t.id], f'Who should "{short(t.text, 28)}" go to?', people[:3] or None))
     for t in todo:
         if (not t.when_iso and not t.when_label and t.category != "idea"
                 and (t.category in ("work", "admin", "social", "health") or t.priority == 1)):
             gaps.append(G(
-                "when", [t.id], f"When do you want to do \"{short(t.text)}\"?",
-                ["Tonight", "Tomorrow morning", "Friday", "This weekend"],
+                "when", [t.id], f'When does "{short(t.text, 28)}" need to happen?',
+                ["Do it today", "Later this week", "Next week instead"],
             ))
     for t in todo:
         verb = first_verb(t.text)
@@ -123,12 +128,12 @@ def detect_gaps(tasks: List[T]) -> List[G]:
         seen_keys.append(key)
         if not t.why and not L.WHY_WORDS.search(t.text):
             gaps.append(G(
-                "why", [t.id], f"Why does \"{short(t.text)}\" matter? What is it for?",
-                ["It has a deadline", "Someone is waiting on it", "It unblocks other work", "It's just for me"],
+                "why", [t.id], f'What makes "{short(t.text, 26)}" worth doing first?',
+                ["Has a hard deadline", "Someone is waiting", "Unblocks other work"],
             ))
         if not t.how and not L.HOW_WORDS.search(t.text):
             gaps.append(G(
-                "how", [t.id], f"How will you tackle \"{short(t.text)}\"?",
-                ["Break it into small steps", "Block 30 focused minutes", "Ask someone for help"],
+                "how", [t.id], f'What is the smallest first step for "{short(t.text, 24)}"?',
+                ["Open a blank doc", "Outline three bullets", "Spend five minutes"],
             ))
     return sort_gaps(gaps)

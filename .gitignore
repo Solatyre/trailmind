@@ -8,3 +8,14 @@ api/data/*.sqlite3*
 *.log
 .DS_Store
 Thumbs.db
+.venv*/
+venv/
+/trailmind/
+._*
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+.claude/settings.local.json

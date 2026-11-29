@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import shutil
 import sys
 import tempfile
@@ -32,10 +33,35 @@ def pytest_configure(config):
         "markers",
         "e2e: Playwright test against a running server on 127.0.0.1:8006 (auto-skipped if unavailable)",
     )
+    config.addinivalue_line(
+        "markers",
+        "stt: Whisper accuracy test on synthesized clips (Windows, faster-whisper and a cached model; opt-in, run with -m stt)",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """stt tests run only when -m explicitly selects them (like e2e, they are never run by default)."""
+    markexpr = config.getoption("-m") or ""
+    if re.search(r"(?<!not )\bstt\b", markexpr):
+        return
+    skip = pytest.mark.skip(reason="stt suite is opt-in: run with -m stt")
+    for item in items:
+        if item.get_closest_marker("stt") is not None:
+            item.add_marker(skip)
 
 
 def pytest_unconfigure(config):
     shutil.rmtree(_SESSION_DIR, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _no_model_load(monkeypatch):
+    """Tests never load a Whisper model: the app's lifespan would otherwise start a background load."""
+    try:
+        import api.stt as stt
+    except ImportError:  # optional STT deps absent; nothing to stub
+        return
+    monkeypatch.setattr(stt, "_get_model", lambda: None)
 
 
 @pytest.fixture

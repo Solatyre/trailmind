@@ -48,7 +48,7 @@
     <section class="screen screen-onboard" data-screen="onboard" aria-labelledby="ob-title" hidden>
       <div class="ob-step" id="ob-a">
         <div class="ob-mascot" id="ob-a-mascot"></div>
-        <p class="ob-lead" id="ob-a-text">Setting up your quiet desk...</p>
+        <p class="ob-lead" id="ob-a-text">Packing your trail bag...</p>
         <div class="progress" role="progressbar" aria-label="Setting up" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="ob-progress">
           <span class="progress-fill" id="ob-progress-fill"></span>
         </div>
@@ -69,6 +69,9 @@
         <div class="demo-strip" role="group" aria-label="Sample voices" id="demo-strip">
           <span class="demo-strip-label" id="demo-hint">Try a sample:</span>
         </div>
+        <button type="button" class="pill pill-ghost pill-xs" id="btn-teach" data-testid="teach-open" aria-haspopup="dialog" title="Personalise on-device voice recognition">
+          <span class="g" aria-hidden="true">🎙️</span><span class="lbl">Teach Me</span>
+        </button>
       </div>
 
       <div class="stage" id="home-stage">
@@ -78,11 +81,12 @@
           <span class="pill pill-coral-soft pill-static" id="demo-badge" hidden><span class="g" aria-hidden="true">▶</span> Demo / Sample Voice</span>
           <div class="mascot-slot" id="home-mascot"></div>
           <h1 class="stage-title" id="home-title" tabindex="-1" data-autofocus>Ready when you are</h1>
-          <p class="stage-sub" id="home-sub">Tap the mic and ramble. I'll quietly sort it into a plan.</p>
+          <p class="stage-sub" id="home-sub">Tap the mic and ramble — lectures, errands, or thoughts. I'll quietly sort it into a plan.</p>
           <p class="live-caption" id="home-caption" aria-live="polite"></p>
           <div class="stage-controls" id="stage-controls" hidden>
-            <button type="button" class="pill pill-ghost" id="btn-pause"><span class="g" aria-hidden="true">❚❚</span><span class="lbl">Pause</span></button>
-            <button type="button" class="pill pill-dark" id="btn-stopdemo" hidden><span class="g" aria-hidden="true">✕</span><span class="lbl">Stop Demo</span></button>
+            <button type="button" class="pill pill-ghost" id="btn-pause" hidden><span class="g" aria-hidden="true">❚❚</span><span class="lbl">Pause</span></button>
+            <button type="button" class="pill pill-dark" id="btn-stopdemo" data-testid="mic-stop" hidden><span class="g" aria-hidden="true">■</span><span class="lbl">Stop &amp; Sort</span></button>
+            <button type="button" class="pill pill-ghost" id="btn-cancel" data-testid="mic-cancel" hidden><span class="g" aria-hidden="true">✕</span><span class="lbl">Cancel</span></button>
           </div>
         </div>
         <aside class="netlog" id="netlog" aria-label="Offline network log" hidden>
@@ -93,6 +97,12 @@
             <div><dt>airplane mode</dt><dd>ready</dd></div>
           </dl>
         </aside>
+      </div>
+
+      <div class="capture-modes" role="group" aria-label="Capture mode">
+        <button type="button" class="pill pill-ghost pill-sm" id="btn-vent" data-testid="vent-toggle" aria-pressed="false">
+          <span class="g" aria-hidden="true">☕</span><span class="lbl">Just Need to Vent</span>
+        </button>
       </div>
 
       <nav class="dock" aria-label="Capture">
@@ -111,6 +121,7 @@
             <h2 class="panel-title">Mind-map</h2>
             <span class="pill pill-amber pill-static pill-sm" id="overlap-pill" hidden></span>
           </div>
+          <div class="mm-legend" id="mm-legend" aria-label="Category colours" hidden></div>
           <div class="mm-viewport" id="mm-viewport"></div>
           <div class="mm-toolbar" role="toolbar" aria-label="Mind-map tools" id="mm-toolbar"></div>
           <div class="mm-dock" id="mm-dock">
@@ -128,7 +139,7 @@
         <button type="button" role="tab" id="tab-map" data-testid="tab-map" data-tab="map" aria-controls="panel-map" aria-selected="true">Map</button>
         <button type="button" role="tab" id="tab-tasks" data-testid="tab-tasks" data-tab="tasks" aria-controls="card-tasks" aria-selected="false" tabindex="-1">Tasks</button>
         <button type="button" role="tab" id="tab-cal" data-testid="tab-calendar" data-tab="cal" aria-controls="card-cal" aria-selected="false" tabindex="-1">Calendar</button>
-        <button type="button" role="tab" id="tab-drafts" data-testid="tab-drafts" data-tab="drafts" aria-controls="card-draft" aria-selected="false" tabindex="-1">Drafts</button>
+        <button type="button" role="tab" id="tab-drafts" data-testid="tab-drafts" data-tab="drafts" aria-controls="card-draft" aria-selected="false" tabindex="-1">Ready to Send</button>
       </nav>
     </section>
   </main>
@@ -141,7 +152,7 @@
         <button type="button" class="icon-btn" data-close aria-label="Close">✕</button>
       </div>
       <label class="field-label" for="write-text">Ramble freely. Messy is perfect.</label>
-      <textarea id="write-text" rows="8" maxlength="20000" placeholder="Need to email Sam about Friday, groceries, thesis outline…"></textarea>
+      <textarea id="write-text" rows="8" maxlength="20000" placeholder="Need to email Sam about Friday, lecture notes, thesis outline…"></textarea>
       <div class="modal-actions">
         <button type="button" class="pill pill-ghost" data-close>Cancel</button>
         <button type="submit" class="pill pill-dark" id="write-submit"><span class="g" aria-hidden="true">✓</span><span class="lbl">Structure Thoughts</span></button>
@@ -165,6 +176,22 @@
     </form>
   </dialog>
 
+  <!-- Edit bubble -->
+  <dialog class="modal modal-sm" id="dlg-editnode" aria-labelledby="editnode-title">
+    <form method="dialog" class="modal-body" id="editnode-form">
+      <div class="modal-head">
+        <h2 id="editnode-title">Edit bubble</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close">✕</button>
+      </div>
+      <label class="field-label" for="editnode-text">Fix any speech-to-text or wording mistakes</label>
+      <input id="editnode-text" data-testid="edit-bubble-input" type="text" maxlength="300" autocomplete="off">
+      <div class="modal-actions">
+        <button type="button" class="pill pill-ghost" data-close>Cancel</button>
+        <button type="submit" class="pill pill-dark" data-testid="edit-bubble-save"><span class="g" aria-hidden="true">✓</span><span class="lbl">Save</span></button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Screen 3E: De-Stress -->
   <dialog class="destress" id="dlg-destress" aria-labelledby="ds-title"></dialog>
 
@@ -182,6 +209,9 @@
 
   <!-- Live Off-Grid Privacy Proof -->
   <dialog class="modal modal-paper modal-sm" id="dlg-proof" aria-labelledby="proof-title"></dialog>
+
+  <!-- Teach TrailMind (Voice Context) -->
+  <dialog class="modal modal-paper modal-sm" id="dlg-teach" aria-labelledby="teach-title"></dialog>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="sr-only" id="sr-live" aria-live="assertive"></div>

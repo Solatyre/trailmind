@@ -1,0 +1,770 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>TrailMind — HackSheffield 11 Pitch Deck</title>
+  <style>
+    :root {
+      --paper: #FAF7F2;
+      --dot: #DDD7CC;
+      --surface: #FFFFFF;
+      --border: #E6E1D8;
+      --border-strong: #D6CFC3;
+      --ink: #1C2128;
+      --muted: #555D68;
+      --coral: #E0523D;
+      --coral-dark: #B93B28;
+      --coral-soft: #FDECE9;
+      --sage-bg: #EBF5EE;
+      --sage-ink: #216649;
+      --sage-border: #96C9AB;
+      --amber-bg: #FFF6E5;
+      --amber-border: #E59B3A;
+      --amber-ink: #7A4B08;
+      --sky-bg: #EAF3FC;
+      --sky-ink: #1F578A;
+      --slate: #232939;
+      --oled: #0C0F14;
+      --radius-card: 20px;
+      --radius-pill: 999px;
+      --shadow-card: 0 4px 18px rgba(28, 33, 40, 0.06);
+      --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: var(--font);
+      color: var(--ink);
+      background-color: var(--paper);
+      background-image: radial-gradient(var(--dot) 1.35px, transparent 1.35px);
+      background-size: 22px 22px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .deck {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 20px 28px 24px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand {
+      font-weight: 800;
+      font-size: 1.1rem;
+      letter-spacing: -0.02em;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: var(--radius-pill);
+      font-size: 0.85rem;
+      font-weight: 600;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    .pill-sage {
+      background: var(--sage-bg);
+      color: var(--sage-ink);
+      border-color: var(--sage-border);
+    }
+
+    .pill-coral {
+      background: var(--coral-soft);
+      color: var(--coral-dark);
+      border-color: #F3C4BC;
+    }
+
+    .pill-amber {
+      background: var(--amber-bg);
+      color: var(--amber-ink);
+      border-color: var(--amber-border);
+    }
+
+    .pill-sky {
+      background: var(--sky-bg);
+      color: var(--sky-ink);
+      border-color: #B9D4F0;
+    }
+
+    .stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 0;
+    }
+
+    .slide {
+      width: 100%;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+      padding: 36px 42px;
+      display: none;
+      animation: fadeSlide 0.2s ease-out;
+    }
+
+    .slide.active {
+      display: block;
+    }
+
+    .slide.slide-dark {
+      background: var(--slate);
+      color: #F5F7FA;
+      border-color: #364057;
+    }
+
+    .slide.slide-dark .muted {
+      color: #C2CAD8;
+    }
+
+    .slide.slide-dark .card {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.16);
+      color: #F5F7FA;
+    }
+
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .slide { animation: none; }
+    }
+
+    .kicker {
+      font-size: 0.82rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--coral-dark);
+      margin: 0 0 8px;
+    }
+
+    .slide.slide-dark .kicker {
+      color: #FF8E7B;
+    }
+
+    h1, h2 {
+      margin: 0 0 14px;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+    }
+
+    h1 { font-size: clamp(1.9rem, 3.6vw, 2.8rem); }
+    h2 { font-size: clamp(1.6rem, 3vw, 2.25rem); }
+    h3 { margin: 0 0 8px; font-size: 1.08rem; }
+
+    .lead {
+      font-size: 1.12rem;
+      color: var(--muted);
+      margin: 0 0 24px;
+      max-width: 72ch;
+    }
+
+    .slide.slide-dark .lead {
+      color: #D2DAE6;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--paper);
+      border: 1.5px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 20px;
+    }
+
+    .card-coral {
+      background: var(--coral-soft);
+      border-color: #F3C4BC;
+    }
+
+    .card-sage {
+      background: var(--sage-bg);
+      border-color: var(--sage-border);
+    }
+
+    .card-amber {
+      background: var(--amber-bg);
+      border-color: var(--amber-border);
+    }
+
+    .card p, .card ul {
+      margin: 0;
+      font-size: 0.96rem;
+    }
+
+    .card ul {
+      padding-left: 18px;
+      margin-top: 6px;
+    }
+
+    .card li + li {
+      margin-top: 5px;
+    }
+
+    .stat-row {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-top: 18px;
+    }
+
+    .stat {
+      flex: 1 1 160px;
+      background: var(--paper);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+
+    .stat-num {
+      font-size: 1.55rem;
+      font-weight: 800;
+      color: var(--coral-dark);
+      line-height: 1.1;
+    }
+
+    .stat-label {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .flow-steps {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 10px;
+    }
+
+    .flow-step {
+      background: var(--paper);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--coral);
+      color: #FFFFFF;
+      font-weight: 800;
+      font-size: 0.85rem;
+      margin-bottom: 8px;
+    }
+
+    .hero-split {
+      display: grid;
+      grid-template-columns: 1.3fr 0.7fr;
+      gap: 24px;
+      align-items: center;
+    }
+
+    .mascot-box {
+      background: var(--paper);
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 20px;
+      padding: 20px;
+      text-align: center;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .nav-btns {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    button.nav-btn {
+      font-family: var(--font);
+      font-size: 0.92rem;
+      font-weight: 700;
+      padding: 9px 18px;
+      min-height: 38px;
+      border-radius: var(--radius-pill);
+      border: 1.5px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+    }
+
+    button.nav-btn-primary {
+      background: var(--ink);
+      color: #FFFFFF;
+      border-color: var(--ink);
+    }
+
+    button.nav-btn:focus-visible,
+    .dot-btn:focus-visible {
+      outline: 3px solid var(--coral);
+      outline-offset: 2px;
+    }
+
+    button.nav-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .dots {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot-btn {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 50%;
+      border: 1.5px solid var(--border-strong);
+      background: var(--surface);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .dot-btn[aria-current="step"] {
+      background: var(--coral);
+      border-color: var(--coral);
+      color: #FFFFFF;
+    }
+
+    .hint {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88em;
+      background: rgba(28, 33, 40, 0.07);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    .slide.slide-dark code {
+      background: rgba(255, 255, 255, 0.14);
+      color: #FFFFFF;
+    }
+
+    @media (max-width: 860px) {
+      .slide { padding: 24px 20px; }
+      .grid-2, .grid-3, .flow-steps, .hero-split {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="deck">
+    <header class="topbar">
+      <div class="brand-row">
+        <span class="brand">TrailMind</span>
+        <span class="pill pill-sage">Off-Grid · 0 External Hosts</span>
+        <span class="pill pill-coral">HackSheffield 11</span>
+      </div>
+      <div class="brand-row">
+        <span class="pill pill-sky">Reply: AI on Campus</span>
+        <span class="pill pill-amber" id="slide-counter" aria-live="polite">Slide 1 / 7</span>
+      </div>
+    </header>
+
+    <main class="stage" id="stage">
+      <!-- Slide 1: Problem -->
+      <section class="slide active" data-slide="1" aria-label="Slide 1: The Problem">
+        <p class="kicker">01 · The Problem</p>
+        <h1>Campus Cognitive Overload Meets Cloud-Dependent AI</h1>
+        <p class="lead">Students juggle lectures, thesis deadlines, part-time shifts, and society admin — often while walking between buildings or spiralling late at night. Existing AI planners fail when it matters most.</p>
+        <div class="grid-3">
+          <div class="card card-coral">
+            <h3>Executive Function Bottleneck</h3>
+            <p>For ADHD, dyslexic, and anxious students, staring at a blank calendar or to-do list triggers paralysis. Thoughts arrive as messy, overlapping voice rambles — not neat form fields.</p>
+          </div>
+          <div class="card card-amber">
+            <h3>Cloud AI Leaks &amp; Drops Out</h3>
+            <p>Sending unfiltered personal stress, medical appointments, and supervisor worries to third-party cloud APIs creates privacy risk — and breaks in campus dead zones, trains, or fieldwork.</p>
+          </div>
+          <div class="card">
+            <h3>Hidden Clashes &amp; Missing Details</h3>
+            <p>Voice notes rarely catch contradictions ("Thursday — wait no, Friday") or time overlaps ("2pm Sarah vs 2pm dentist") until a deadline is already missed.</p>
+          </div>
+        </div>
+        <div class="stat-row">
+          <div class="stat">
+            <div class="stat-num">0 Cloud</div>
+            <div class="stat-label">Required when Wi-Fi drops or privacy matters</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">1 Ramble</div>
+            <div class="stat-label">Should become a plan, not another chore</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">WCAG 2.2 AA</div>
+            <div class="stat-label">Built for neurodivergent access from day one</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 2: Solution -->
+      <section class="slide" data-slide="2" aria-label="Slide 2: The Solution">
+        <p class="kicker">02 · The Solution</p>
+        <div class="hero-split">
+          <div>
+            <h2>TrailMind: 100% Off-Grid Voice-to-Plan Companion</h2>
+            <p class="lead">Talk freely while walking, hiking, or spiralling. TrailMind quietly turns messy speech into a calm mind-map, prioritised checklist, conflict-checked calendar, and ready-to-send drafts — completely on-device.</p>
+            <div class="grid-2">
+              <div class="card card-sage">
+                <h3>Speak Naturally, Live</h3>
+                <p>Two-pass local Whisper transcription with context-aware correction learns names and campus terms from your edits.</p>
+              </div>
+              <div class="card">
+                <h3>Instant Structure</h3>
+                <p>Deterministic NLP extracts tasks, people, deadlines, stress cues, overlaps, and contradictions in milliseconds.</p>
+              </div>
+              <div class="card">
+                <h3>Gentle Follow-Ups</h3>
+                <p>Your trail companion spots missing Who / When / Why / How details and asks one calm question at a time.</p>
+              </div>
+              <div class="card card-amber">
+                <h3>Export &amp; Hand Off</h3>
+                <p>Download <code>.ics</code>, <code>.csv</code>, <code>.md</code>, open <code>mailto:</code>/<code>sms:</code> drafts, or scan an offline QR to your phone.</p>
+              </div>
+            </div>
+          </div>
+          <div class="mascot-box">
+            <svg width="168" height="168" viewBox="0 0 120 120" role="img" aria-label="TrailMind backpack companion mascot">
+              <rect x="26" y="34" width="68" height="62" rx="22" fill="#E0523D" stroke="#1C2128" stroke-width="4"/>
+              <rect x="38" y="22" width="44" height="16" rx="8" fill="#FAF7F2" stroke="#1C2128" stroke-width="4"/>
+              <rect x="36" y="54" width="48" height="28" rx="10" fill="#FAF7F2" stroke="#1C2128" stroke-width="3.5"/>
+              <circle cx="48" cy="46" r="4.5" fill="#1C2128"/>
+              <circle cx="72" cy="46" r="4.5" fill="#1C2128"/>
+              <path d="M52 52 Q60 58 68 52" fill="none" stroke="#1C2128" stroke-width="3.5" stroke-linecap="round"/>
+              <path d="M18 60 Q12 52 20 46" fill="none" stroke="#216649" stroke-width="4" stroke-linecap="round"/>
+              <path d="M102 60 Q108 52 100 46" fill="none" stroke="#216649" stroke-width="4" stroke-linecap="round"/>
+            </svg>
+            <p><strong>Your Calm Trail Buddy</strong></p>
+            <p class="hint">Unlocks hats, bags, glasses &amp; colours as you clear your mind.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 3: Reply AI on Campus -->
+      <section class="slide" data-slide="3" aria-label="Slide 3: Reply AI on Campus Impact">
+        <p class="kicker">03 · Reply Student Tech Clash — AI on Campus</p>
+        <h2>Built for Real Student Life on Campus</h2>
+        <p class="lead">TrailMind turns everyday campus chaos into actionable plans without subscriptions, accounts, or campus Wi-Fi dependency.</p>
+        <div class="grid-2">
+          <div class="card">
+            <h3>Lectures, Labs &amp; Study Rooms</h3>
+            <ul>
+              <li>Capture action items walking out of a lecture hall before they evaporate.</li>
+              <li>Auto-detects clashes (e.g. 10am Tuesday seminar vs Dr Patel supervisor meeting) and resolves overlaps in one click.</li>
+              <li>Exports straight to university calendars via RFC 5545 <code>.ics</code>.</li>
+            </ul>
+          </div>
+          <div class="card card-sage">
+            <h3>Thesis &amp; Dissertation Sprints</h3>
+            <ul>
+              <li>Built-in <code>Thesis Sprint</code> demo parses 8+ tasks, flags missing <em>why/how</em> gaps, and catches deadline contradictions (Friday vs Wednesday).</li>
+              <li>Priority promotion automatically elevates urgent deadlines when stress cues are detected.</li>
+            </ul>
+          </div>
+          <div class="card card-amber">
+            <h3>Supervisor &amp; Admin Drafts</h3>
+            <ul>
+              <li>Generates clean, editable email &amp; SMS drafts in <code>friendly</code>, <code>concise</code>, or <code>formal</code> tone.</li>
+              <li>Strips filler &amp; time noise from subjects (e.g. <em>"Supervisor update"</em>) and opens <code>mailto:</code> / <code>sms:</code> directly.</li>
+            </ul>
+          </div>
+          <div class="card card-coral">
+            <h3>Neurodivergent Student Inclusion</h3>
+            <ul>
+              <li>Designed for ADHD, dyslexic, and sensory-overloaded students: warm dotted paper, dyslexia spacing toggle, and De-Stress single-task focus.</li>
+              <li>On-device privacy means students can dump anxious thoughts safely.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 4: Off The Grid Architecture -->
+      <section class="slide" data-slide="4" aria-label="Slide 4: Off The Grid Architecture">
+        <p class="kicker">04 · HackSheffield 11 — Off The Grid (5 Pillars)</p>
+        <h2>100% Zero-Cloud Local Architecture</h2>
+        <p class="lead"><strong>Physical</strong> (Walk &amp; Talk on the move) · <strong>Wilderness</strong> (Peak District &amp; dead zones) · <strong>Disconnect</strong> (Wi-Fi off) · <strong>Privacy</strong> (0 telemetry) · <strong>Local-First</strong> (on-device AI + SQLite).</p>
+        <div class="grid-2">
+          <div class="card">
+            <h3>Two-Pass Local Speech-to-Text</h3>
+            <ul>
+              <li><code>faster-whisper</code> (<code>int8</code> CPU, <code>local_files_only=True</code>): <code>base.en</code> for live chunks, <code>small.en</code> for the final pass.</li>
+              <li><code>api/stt_context.py</code> + <strong>Teach Me</strong> dictionary build prompts from DB names + recent speech and apply deterministic vocab/time/homophone fixes.</li>
+              <li>Task edits feed a local <code>vocab</code> SQLite table so Whisper learns your supervisor's name.</li>
+            </ul>
+          </div>
+          <div class="card card-sage">
+            <h3>Deterministic NLP &amp; Local Storage</h3>
+            <ul>
+              <li>Pure-Python regex &amp; rule engine: same input always produces the same tasks, gaps, stress score, and schedule.</li>
+              <li><code>FastAPI</code> + <code>SQLite</code> (<code>api/data/trailmind.sqlite3</code>), optional <code>run.ps1 -Lan</code> for local Wi-Fi sharing.</li>
+              <li>App boots and passes core tests even without STT packages installed.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Offline PWA &amp; Zero-Build UI</h3>
+            <ul>
+              <li>Pure ES modules + CSS (no npm build step), cached by <code>web/sw.js</code> (same-origin shell only, never <code>/api/*</code>).</li>
+              <li>Static guardrail: <code>0</code> external URLs and <code>0</code> uses of <code>innerHTML</code>.</li>
+            </ul>
+          </div>
+          <div class="card card-amber">
+            <h3>Device-to-Device QR Handoff</h3>
+            <ul>
+              <li>Pure-Python QR encoder (versions 1–25, ECC M) embeds a <code>zlib</code> + <code>base64url</code> payload in <code>#h=</code>.</li>
+              <li>Scan from laptop to phone over LAN or offline — no cloud relay needed.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 5: Inclusive Design & De-Stress Mode -->
+      <section class="slide slide-dark" data-slide="5" aria-label="Slide 5: Inclusive Design and De-Stress Mode">
+        <p class="kicker">05 · SWICS Most Inclusive Hack &amp; OpenAI Everyday Access</p>
+        <h2>De-Stress Mode &amp; Accessible-First Design</h2>
+        <p class="lead">When stress crosses threshold (lexical cues + punctuation + repetition + vocal energy), TrailMind shifts from overwhelming lists to one calm step.</p>
+        <div class="grid-3">
+          <div class="card">
+            <h3>De-Stress Focus Screen</h3>
+            <ul>
+              <li>Twilight slate (<code>#232939</code>) reduces glare and visual clutter.</li>
+              <li>Shows <strong>"Just this one thing for now"</strong>.</li>
+              <li>1-click <strong>Break into 3 tiny steps</strong> + built-in <strong>2-minute start timer</strong>.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>Walk &amp; Talk OLED Mode</h3>
+            <ul>
+              <li>Full-screen OLED black (<code>#0C0F14</code>) eyes-free voice loop.</li>
+              <li>Speaks missing-detail questions aloud via <code>SpeechSynthesis</code> and listens for answers hands-free.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3>WCAG 2.2 AA &amp; Sensory Care</h3>
+            <ul>
+              <li>Persisted <strong>Dyslexia spacing toggle</strong> (<code>aria-pressed</code>).</li>
+              <li><code>prefers-reduced-motion</code> disables confetti &amp; bounce.</li>
+              <li>4.5:1+ contrast, 24px+ targets, <code>aria-live</code> regions, 0px overflow at 320px.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 6: Live Demo Flow -->
+      <section class="slide" data-slide="6" aria-label="Slide 6: Live Demo Flow">
+        <p class="kicker">06 · Live Stage Demo (Wi-Fi Off)</p>
+        <h2>2:45 End-to-End Walkthrough</h2>
+        <p class="lead">Everything shown live on-device with wireless networking disabled.</p>
+        <div class="flow-steps">
+          <div class="flow-step">
+            <div class="step-num">1</div>
+            <h3>Prove Off-Grid</h3>
+            <p>Click <code>Off-Grid · 0 KB Sent</code> to show <code>0 hosts · 0 B</code> and local <code>faster-whisper</code> status.</p>
+          </div>
+          <div class="flow-step">
+            <div class="step-num">2</div>
+            <h3>Voice Brain Dump</h3>
+            <p>Record a stressful campus ramble (or <code>Thesis Sprint</code>) — watch live coral bars &amp; context fixes.</p>
+          </div>
+          <div class="flow-step">
+            <div class="step-num">3</div>
+            <h3>Map &amp; Radar</h3>
+            <p>Inspect Mind-Map, amber conflict nodes, and mascot follow-up bubble (<code>Reply Aloud</code>).</p>
+          </div>
+          <div class="flow-step">
+            <div class="step-num">4</div>
+            <h3>Resolve &amp; Draft</h3>
+            <p>Click <code>Resolve Overlaps</code>, download <code>.ics</code>, and open a ready <code>mailto:</code> supervisor/landlord draft.</p>
+          </div>
+          <div class="flow-step">
+            <div class="step-num">5</div>
+            <h3>De-Stress &amp; QR</h3>
+            <p>Enter <code>De-Stress</code> (3 tiny steps + 2-min timer), tick a task for confetti, and show QR handoff.</p>
+          </div>
+        </div>
+        <div class="stat-row">
+          <div class="stat">
+            <div class="stat-num">169 Tests</div>
+            <div class="stat-label">140 unit/API/NLP/STT + 29 Playwright E2E &amp; WCAG checks</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">0 Requests</div>
+            <div class="stat-label">Zero external network calls verified in offline Chromium runs</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">0 innerHTML</div>
+            <div class="stat-label">Strict DOM-builder security across web/ and pitch/</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Slide 7: Summary & Tracks -->
+      <section class="slide" data-slide="7" aria-label="Slide 7: Summary and Tracks">
+        <p class="kicker">07 · Summary &amp; Tracks</p>
+        <h2>Why TrailMind Fits HackSheffield 11</h2>
+        <p class="lead">A calm, inclusive, genuinely offline AI companion that students can rely on every day.</p>
+        <div class="grid-2">
+          <div class="card card-sky">
+            <h3>Reply Student Tech Clash — AI on Campus</h3>
+            <p>Solves campus cognitive overload across lectures, thesis sprints, and supervisor communication — with on-device context-aware Whisper + deterministic planning.</p>
+          </div>
+          <div class="card card-sage">
+            <h3>HackSheffield 11 — Off The Grid</h3>
+            <p>100% local execution: <code>faster-whisper</code> (<code>base.en</code>/<code>small.en</code>, <code>local_files_only=True</code>), deterministic NLP, SQLite, PWA, and pure-Python QR handoff.</p>
+          </div>
+          <div class="card card-coral">
+            <h3>SWICS Most Inclusive Hack &amp; OpenAI Everyday Access</h3>
+            <p>De-Stress Mode, 3-tiny-steps breakdown, dyslexia spacing, Walk &amp; Talk OLED voice loop, and WCAG 2.2 AA compliance built for neurodivergent users.</p>
+          </div>
+          <div class="card card-amber">
+            <h3>People's Choice</h3>
+            <p>Hand-crafted SVG trail companion with 6 animated states, voice-reactive waveform, confetti rewards, and an unlockable Wardrobe (<code>Outfits</code>, <code>Hats</code>, <code>Glasses</code>, <code>Colors</code>).</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="controls">
+      <div class="nav-btns">
+        <button type="button" class="nav-btn" id="btn-prev" aria-label="Previous slide">← Prev</button>
+        <button type="button" class="nav-btn nav-btn-primary" id="btn-next" aria-label="Next slide">Next →</button>
+      </div>
+      <nav class="dots" id="slide-dots" aria-label="Slide navigation"></nav>
+      <span class="hint">Keys: ← / →, Space, Home / End, 1–7</span>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      const slides = Array.from(document.querySelectorAll('.slide'));
+      const total = slides.length;
+      const counter = document.getElementById('slide-counter');
+      const prevBtn = document.getElementById('btn-prev');
+      const nextBtn = document.getElementById('btn-next');
+      const dotsHost = document.getElementById('slide-dots');
+      let current = 0;
+
+      const dotButtons = slides.map((_, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dot-btn';
+        btn.textContent = String(idx + 1);
+        btn.setAttribute('aria-label', 'Go to slide ' + String(idx + 1));
+        btn.addEventListener('click', () => show(idx));
+        dotsHost.appendChild(btn);
+        return btn;
+      });
+
+      function show(index) {
+        const clamped = Math.max(0, Math.min(total - 1, index));
+        current = clamped;
+        slides.forEach((slide, idx) => {
+          slide.classList.toggle('active', idx === current);
+        });
+        dotButtons.forEach((btn, idx) => {
+          if (idx === current) {
+            btn.setAttribute('aria-current', 'step');
+          } else {
+            btn.removeAttribute('aria-current');
+          }
+        });
+        counter.textContent = 'Slide ' + String(current + 1) + ' / ' + String(total);
+        prevBtn.disabled = current === 0;
+        nextBtn.disabled = current === total - 1;
+      }
+
+      prevBtn.addEventListener('click', () => show(current - 1));
+      nextBtn.addEventListener('click', () => show(current + 1));
+
+      document.addEventListener('keydown', (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ') {
+          event.preventDefault();
+          show(current + 1);
+        } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+          event.preventDefault();
+          show(current - 1);
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          show(0);
+        } else if (event.key === 'End') {
+          event.preventDefault();
+          show(total - 1);
+        } else if (event.key >= '1' && event.key <= String(total)) {
+          event.preventDefault();
+          show(Number(event.key) - 1);
+        }
+      });
+
+      show(0);
+    })();
+  </script>
+</body>
+</html>

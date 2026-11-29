@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,7 +21,9 @@ from typing import Any
 
 BASE_URL = os.environ.get("TRAILMIND_URL", "http://127.0.0.1:8006")
 ALLOWED_PREFIXES = (BASE_URL, BASE_URL.replace("127.0.0.1", "localhost"))
-_HOST, _PORT = "127.0.0.1", 8006
+_PARSED = urllib.parse.urlsplit(BASE_URL)
+_HOST = _PARSED.hostname or "127.0.0.1"
+_PORT = _PARSED.port or (443 if _PARSED.scheme == "https" else 80)
 
 DEMO_KEYS = ["peak-district", "thesis-sprint", "founder-commute"]
 
@@ -31,7 +35,13 @@ class UI:
     external: list = field(default_factory=list)
 
 
-def new_ui(browser, **context_kwargs) -> UI:
+def new_ui(browser, *, fixed_time=None, setup=None, **context_kwargs) -> UI:
+    """Open a context on the app root.
+
+    fixed_time: naive datetime the browser clock is frozen at (timers keep running).
+    setup: called with the context after the network guard and BEFORE the first navigation,
+           so routes (e.g. a canned /api/transcribe) are active before the app probes the server.
+    """
     context = browser.new_context(**context_kwargs)
     external: list[str] = []
 
@@ -44,6 +54,12 @@ def new_ui(browser, **context_kwargs) -> UI:
             route.abort()
 
     context.route("**/*", guard)
+    if setup is not None:
+        setup(context)
+    if fixed_time is not None:
+        context.clock.set_fixed_time(fixed_time)
+    # SPEC v1.2 onboarding bypass: start every test on home, not onboarding.
+    context.add_init_script("try { localStorage.setItem('trailmind_onboarded', '1'); } catch (e) {}")
     page = context.new_page()
     page.goto(BASE_URL + "/")
     page.wait_for_load_state("networkidle")
@@ -57,18 +73,30 @@ def api_get(path: str):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def server_up(attempts: int = 3, pause: float = 0.7) -> bool:
-    """Probe GET /api/health (no proxy), retrying so a slow start does not skip the suite."""
+def _port_open(timeout: float = 2.0) -> bool:
+    """TCP connect to the host and port taken from TRAILMIND_URL."""
+    try:
+        with socket.create_connection((_HOST, _PORT), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def server_up(attempts: int = 3) -> bool:
+    """Probe the TCP port, then GET /api/health (no proxy), retrying so a slow start does not skip the suite.
+
+    Each attempt waits up to its own timeout, so no sleep is needed between attempts.
+    """
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for i in range(attempts):
+    for _ in range(attempts):
+        if not _port_open():
+            continue
         try:
-            with opener.open(BASE_URL + "/api/health", timeout=1) as resp:
+            with opener.open(BASE_URL + "/api/health", timeout=2) as resp:
                 if resp.status == 200:
                     return True
         except OSError:
             pass
-        if i < attempts - 1:
-            time.sleep(pause)
     return False
 
 
@@ -91,6 +119,12 @@ def load_demo(page, key: str) -> None:
         page.wait_for_timeout(200)
     expect(page.locator("body[data-stream='saved']")).to_be_attached(timeout=30000)
     expect(page.locator('[data-testid="task-card"]').first).to_be_attached(timeout=30000)
+
+
+def go_home(page) -> None:
+    """Return to the home screen (demo chips) by loading the app root again."""
+    page.goto(BASE_URL + "/")
+    page.wait_for_load_state("networkidle")
 
 
 def reveal(page, testid: str):

@@ -12,9 +12,10 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import db, demos, qr, service, stt
+from . import db, demos, qr, service, stt, stt_context
+from .nlp import parser
 from .errors import ApiError, invalid
-from .models import AnswerIn, DraftIn, DumpIn, EquipIn, ImportIn, PreviewIn, TaskIn, TaskPatch
+from .models import AnswerIn, DraftIn, DumpIn, EquipIn, ImportIn, PreviewIn, SttLearnIn, TaskIn, TaskPatch
 from .nlp.timeparse import parse_iso
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -82,19 +83,47 @@ def create_app() -> FastAPI:
         return info
 
     @app.post("/api/transcribe")
-    async def transcribe(request: Request):
+    async def transcribe(request: Request,
+                         mode: str = Query("final", pattern="^(live|final)$"),
+                         context: str = Query("", max_length=1000),
+                         dump_id: Optional[int] = Query(None)):
         if not stt.is_available():
-            raise ApiError(503, "stt_unavailable", "Local Whisper engine is not installed.")
+            raise ApiError(503, "stt_unavailable", stt.status()["error"] or "Local Whisper engine is not available.")
         raw = await request.body()
         if not raw:
-            return {"text": "", "offline": True, "engine": "faster-whisper"}
+            return {"text": "", "raw_text": "", "corrections": [], "model": stt._MODEL_NAME,
+                    "mode": mode, "offline": True, "engine": "faster-whisper"}
         if len(raw) > 25 * 1024 * 1024:
             raise invalid("Audio clip too large (max 25 MB)")
+        with db.connect() as conn:
+            vocab = stt_context.vocabulary(conn)
+            if dump_id is not None:
+                vocab = stt_context.merge_vocab(stt_context.dump_vocabulary(conn, dump_id), vocab)
         import asyncio
         try:
-            return await asyncio.to_thread(stt.transcribe_bytes, raw)
+            return await asyncio.to_thread(stt.transcribe_bytes, raw, mode, context, vocab)
         except Exception as exc:
             raise ApiError(500, "stt_error", f"Local transcription failed: {exc}")
+
+    @app.get("/api/stt/vocab")
+    def stt_vocab():
+        with db.connect() as conn:
+            return {"words": db.vocab_list(conn)}
+
+    @app.post("/api/stt/learn")
+    def stt_learn(body: SttLearnIn):
+        added = stt_context.extract_context_terms(body.text, body.kind)
+        with db.connect() as conn:
+            if added:
+                db.vocab_learn(conn, added)
+            vocab = db.vocab_list(conn)
+        return {"added": added, "vocab": vocab}
+
+    @app.delete("/api/stt/vocab/{word}")
+    def stt_vocab_delete(word: str):
+        with db.connect() as conn:
+            db.vocab_delete(conn, word)
+        return {"ok": True}
 
     @app.get("/api/demos")
     def get_demos():
@@ -105,7 +134,7 @@ def create_app() -> FastAPI:
     def create_dump(body: DumpIn, now: Optional[datetime] = Depends(get_now)):
         with db.connect() as conn:
             return service.create_dump(conn, body.transcript, body.title, now or service.server_now(),
-                                       voice_stress=body.voice_stress)
+                                       voice_stress=body.voice_stress, mode=body.mode)
 
     @app.get("/api/dumps")
     def list_dumps():
@@ -127,10 +156,15 @@ def create_app() -> FastAPI:
         with db.connect() as conn:
             return service.add_task(conn, dump_id, body, now)
 
+    @app.post("/api/parse-preview")
+    def parse_preview_stateless(body: PreviewIn, now: Optional[datetime] = Depends(get_now)):
+        tasks, stress = parser.parse_tasks(body.transcript, now or service.server_now())
+        return {"tasks": [t.public() for t in tasks], "stress": stress}
+
     @app.post("/api/dumps/{dump_id}/parse-preview")
     def parse_preview(dump_id: int, body: PreviewIn, now: Optional[datetime] = Depends(get_now)):
         with db.connect() as conn:
-            return service.preview(conn, dump_id, body.transcript, now)
+            return service.preview(conn, dump_id, body.transcript, now, mode=body.mode)
 
     @app.patch("/api/tasks/{task_id}")
     def patch_task(task_id: int, body: TaskPatch, now: Optional[datetime] = Depends(get_now)):
@@ -144,9 +178,9 @@ def create_app() -> FastAPI:
 
     # ---------- schedule ----------
     @app.get("/api/dumps/{dump_id}/schedule")
-    def get_schedule(dump_id: int):
+    def get_schedule(dump_id: int, now: Optional[datetime] = Depends(get_now)):
         with db.connect() as conn:
-            return service.schedule_for(conn, dump_id)
+            return service.schedule_for(conn, dump_id, now)
 
     @app.post("/api/dumps/{dump_id}/resolve-overlaps")
     def resolve_overlaps(dump_id: int, now: Optional[datetime] = Depends(get_now)):

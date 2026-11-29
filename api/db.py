@@ -74,7 +74,8 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS dumps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL, transcript TEXT NOT NULL,
-  created_at TEXT NOT NULL, anchor TEXT NOT NULL
+  created_at TEXT NOT NULL, anchor TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'babble'
 );
 CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,6 +100,9 @@ CREATE TABLE IF NOT EXISTS companion (
 );
 CREATE TABLE IF NOT EXISTS unlocked_items (
   item_id TEXT PRIMARY KEY, dumps_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vocab (
+  word TEXT PRIMARY KEY, weight INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT ''
 );
 INSERT OR IGNORE INTO companion (id, xp, dumps, equipped) VALUES (1, 0, 0, '{}');
 """
@@ -125,6 +129,10 @@ def connect() -> Iterator[sqlite3.Connection]:
         with _lock:
             if key not in _ready or not existed:
                 conn.executescript(_SCHEMA)
+                try:
+                    conn.execute("ALTER TABLE dumps ADD COLUMN mode TEXT NOT NULL DEFAULT 'babble'")
+                except sqlite3.OperationalError:
+                    pass
                 conn.commit()
                 _ready.add(key)
         yield conn
@@ -143,10 +151,11 @@ def init_db() -> None:
 
 # ---------- dumps / tasks / gaps ----------
 
-def insert_dump(conn, title: str, transcript: str, created_at: str, anchor: str) -> int:
+def insert_dump(conn, title: str, transcript: str, created_at: str, anchor: str,
+                mode: str = "babble") -> int:
     cur = conn.execute(
-        "INSERT INTO dumps (title, transcript, created_at, anchor) VALUES (?, ?, ?, ?)",
-        (title, transcript, created_at, anchor))
+        "INSERT INTO dumps (title, transcript, created_at, anchor, mode) VALUES (?, ?, ?, ?, ?)",
+        (title, transcript, created_at, anchor, mode))
     return int(cur.lastrowid)
 
 
@@ -230,6 +239,33 @@ def update_task(conn, task_id: int, **fields) -> None:
         fields["timed"] = int(bool(fields["timed"]))
     cols = ", ".join(f"{k} = ?" for k in fields)  # column names come from a fixed whitelist
     conn.execute(f"UPDATE tasks SET {cols} WHERE id = ?", (*fields.values(), task_id))
+
+
+# ---------- learned speech vocabulary ----------
+
+def vocab_learn(conn, words: List[str]) -> None:
+    """Upsert learned words (weight += 1). Case-insensitive: an existing spelling keeps its casing."""
+    from datetime import datetime
+    now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    for w in words:
+        w = w.strip()
+        if not w:
+            continue
+        row = conn.execute("SELECT word FROM vocab WHERE lower(word) = lower(?)", (w,)).fetchone()
+        if row:
+            conn.execute("UPDATE vocab SET weight = weight + 1, updated_at = ? WHERE word = ?",
+                         (now, row["word"]))
+        else:
+            conn.execute("INSERT INTO vocab (word, weight, updated_at) VALUES (?, 1, ?)", (w, now))
+
+
+def vocab_list(conn) -> List[dict]:
+    rows = conn.execute("SELECT word, weight FROM vocab ORDER BY weight DESC, lower(word)").fetchall()
+    return [{"word": r["word"], "weight": r["weight"]} for r in rows]
+
+
+def vocab_delete(conn, word: str) -> None:
+    conn.execute("DELETE FROM vocab WHERE lower(word) = lower(?)", (word,))
 
 
 def _gap(r) -> G:

@@ -1,16 +1,27 @@
-"""100% on-device offline speech-to-text powered by faster-whisper (tiny.en int8)."""
+"""100% on-device offline speech-to-text powered by faster-whisper (int8).
+
+Two passes (SPEC v1.3): live clips use the base model; the final pass uses TRAILMIND_STT_FINAL_MODEL
+(default small.en) when it is cached locally, else the base model. Context-aware prompt, hotwords and
+deterministic post-correction come from api/stt_context.py.
+Optional: numpy and faster_whisper are imported lazily; models are never downloaded at runtime."""
 from __future__ import annotations
 
 import io
 import math
+import os
 import threading
 import wave
-from typing import Any
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-import numpy as np
+from . import stt_context
+
+if TYPE_CHECKING:  # numpy is optional (STT extra); never imported at module load
+    import numpy as np
 
 _LOCK = threading.Lock()
-_MODEL: Any = None
+_MODEL: Any = None  # base model (kept for backward compatibility)
+_MODELS: Dict[str, Any] = {}
+_CACHED: Dict[str, bool] = {}
 _LOAD_ERROR: str | None = None
 
 _HALLUCINATIONS = {
@@ -33,43 +44,106 @@ _HALLUCINATION_SUBSTRINGS = (
 )
 
 
-def is_available() -> bool:
+_DEFAULT_MODEL = "base.en"
+_MODEL_NAME = os.environ.get("TRAILMIND_STT_MODEL", "").strip() or _DEFAULT_MODEL
+_DEFAULT_FINAL_MODEL = "small.en"
+_FINAL_MODEL_NAME = os.environ.get("TRAILMIND_STT_FINAL_MODEL", "").strip() or _DEFAULT_FINAL_MODEL
+_INITIAL_PROMPT = stt_context.DOMAIN_LINE
+_HOTWORD_COUNT = 12
+_READY = False
+
+
+def _missing_msg() -> str:
+    return f"model {_MODEL_NAME} not cached; run pwsh ./run.ps1 -FetchModel"
+
+
+def _check_ready() -> str | None:
+    """Return None when numpy, faster_whisper and the cached model are all present locally, else an error."""
+    global _READY
+    if _READY:
+        return None
+    if not _libs_ok():
+        return "faster-whisper is not installed; run pwsh ./run.ps1 -FetchModel"
+    if not _is_cached(_MODEL_NAME):
+        return _missing_msg()
+    _READY = True
+    return None
+
+
+def _libs_ok() -> bool:
     try:
+        import numpy  # noqa: F401
         import faster_whisper  # noqa: F401
-        return True
     except Exception:
         return False
+    return True
 
 
-_MODEL_NAME = "base.en"
-_INITIAL_PROMPT = (
-    "Personal voice brain dump: tasks, business plan template, startup ideas, "
-    "emails, meetings, calendar times, hiking, study notes, and reminders."
-)
+def _is_cached(name: str) -> bool:
+    """True when the model is a local directory or already in the local HF cache (never downloads)."""
+    if _CACHED.get(name):
+        return True
+    ok = os.path.isdir(name)
+    if not ok:
+        try:
+            from faster_whisper.utils import download_model
+            download_model(name, local_files_only=True)
+            ok = True
+        except Exception:
+            ok = False
+    if ok:
+        _CACHED[name] = True
+    return ok
 
 
-def _get_model():
+def is_available() -> bool:
+    return _check_ready() is None
+
+
+def final_model_available() -> bool:
+    return _libs_ok() and _is_cached(_FINAL_MODEL_NAME)
+
+
+def _resolve_model_name(mode: str) -> str:
+    if mode == "final" and _FINAL_MODEL_NAME != _MODEL_NAME and final_model_available():
+        return _FINAL_MODEL_NAME
+    return _MODEL_NAME
+
+
+def _get_model(name: str | None = None):
+    """Lazily load a model once (default: the base model); guarded by the lock."""
     global _MODEL, _LOAD_ERROR
-    if _MODEL is not None:
-        return _MODEL
+    name = name or _MODEL_NAME
+    if name in _MODELS:
+        return _MODELS[name]
     with _LOCK:
-        if _MODEL is not None:
-            return _MODEL
+        if name in _MODELS:
+            return _MODELS[name]
+        if name == _MODEL_NAME:
+            err = _check_ready()
+        else:
+            err = None if (_libs_ok() and _is_cached(name)) else f"model {name} not cached"
+        if err:
+            if name == _MODEL_NAME:
+                _LOAD_ERROR = err
+            raise RuntimeError(err)
         try:
             from faster_whisper import WhisperModel
-            try:
-                _MODEL = WhisperModel(_MODEL_NAME, device="cpu", compute_type="int8", local_files_only=True)
-            except Exception:
-                _MODEL = WhisperModel(_MODEL_NAME, device="cpu", compute_type="int8")
-            _LOAD_ERROR = None
-            return _MODEL
+            model = WhisperModel(name, device="cpu", compute_type="int8", local_files_only=True)
         except Exception as exc:
-            _LOAD_ERROR = str(exc)
+            if name == _MODEL_NAME:
+                _LOAD_ERROR = f"{_missing_msg()} ({exc})"
             raise
+        _MODELS[name] = model
+        if name == _MODEL_NAME:
+            _MODEL = model
+            _LOAD_ERROR = None
+        return model
 
 
 def _decode_wav_pcm16(raw: bytes) -> tuple[np.ndarray, float] | None:
-    """Fast zero-dependency decode for 16-bit PCM WAV -> float32 16kHz mono + RMS."""
+    """Fast decode for 16-bit PCM WAV -> float32 16kHz mono + RMS."""
+    import numpy as np
     if len(raw) < 44 or raw[:4] != b"RIFF":
         return None
     try:
@@ -97,10 +171,13 @@ def _decode_wav_pcm16(raw: bytes) -> tuple[np.ndarray, float] | None:
 
 def _analyze_prosody(audio: np.ndarray, text: str) -> dict[str, Any]:
     """Compute 100% on-device vocal prosody features (speech rate, energy spikes, voiced ratio)."""
+    import numpy as np
     sr = 16000
     duration_s = max(0.1, len(audio) / float(sr))
     frame_len = int(sr * 0.05)  # 50ms windows
-    n_frames = max(1, len(audio) // frame_len)
+    if len(audio) < frame_len:
+        return {"score": 0, "level": "calm", "wpm": 0, "voiced_ratio": 0.0, "signals": []}
+    n_frames = len(audio) // frame_len
     frames = audio[: n_frames * frame_len].reshape(n_frames, frame_len)
     frame_rms = np.sqrt(np.mean(frames * frames, axis=1))
     voiced = frame_rms > 0.012
@@ -143,10 +220,37 @@ def _analyze_prosody(audio: np.ndarray, text: str) -> dict[str, Any]:
     }
 
 
-def transcribe_bytes(raw: bytes) -> dict[str, Any]:
+_HOTWORDS_OK: Optional[bool] = None
+
+
+def _supports_hotwords(model) -> bool:
+    global _HOTWORDS_OK
+    if _HOTWORDS_OK is None:
+        try:
+            import inspect
+            _HOTWORDS_OK = "hotwords" in inspect.signature(model.transcribe).parameters
+        except Exception:
+            _HOTWORDS_OK = False
+    return bool(_HOTWORDS_OK)
+
+
+def _empty(mode: str, model_name: str, **extra: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {"text": "", "raw_text": "", "corrections": [], "model": model_name,
+                           "mode": mode, "offline": True, "engine": "faster-whisper"}
+    out.update(extra)
+    return out
+
+
+def transcribe_bytes(raw: bytes, mode: str = "final", context: str = "",
+                     vocab: Optional[List[str]] = None) -> dict[str, Any]:
     """Transcribe raw WAV or WebM audio bytes completely offline on CPU."""
+    mode = "live" if mode == "live" else "final"
+    vocab = list(vocab or [])
+    model_name = _resolve_model_name(mode) if is_available() else _MODEL_NAME
     if not raw or len(raw) < 100:
-        return {"text": "", "offline": True, "engine": "faster-whisper"}
+        return _empty(mode, model_name)
+
+    import numpy as np
 
     decoded = _decode_wav_pcm16(raw)
     audio_pcm: np.ndarray | None = None
@@ -156,7 +260,7 @@ def transcribe_bytes(raw: bytes) -> dict[str, Any]:
         peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
         if len(audio) < 2400 or peak < 0.0005:
             print(f"[STT] ignored silent clip len={len(audio)} rms={rms:.5f} peak={peak:.5f}", flush=True)
-            return {"text": "", "offline": True, "engine": "faster-whisper", "rms": round(rms, 5)}
+            return _empty(mode, model_name, rms=round(rms, 5))
         # Auto-gain normalize quiet laptop mics so Whisper always hears clear speech
         if peak < 0.6:
             gain = min(25.0, 0.75 / max(peak, 1e-5))
@@ -169,41 +273,56 @@ def transcribe_bytes(raw: bytes) -> dict[str, Any]:
         rms = 1.0
         duration_s = 2.0
 
-    model = _get_model()
+    try:
+        model = _get_model(model_name)
+    except Exception:
+        if model_name == _MODEL_NAME:
+            raise
+        model_name = _MODEL_NAME  # final model failed to load: fall back to the base model
+        model = _get_model(model_name)
+    kwargs: dict[str, Any] = dict(
+        language="en",
+        beam_size=5 if mode == "final" else 3,
+        best_of=1,
+        vad_filter=False,
+        condition_on_previous_text=(mode == "final" and duration_s >= 1.5),
+        repetition_penalty=1.05,
+        no_repeat_ngram_size=0,
+        initial_prompt=stt_context.build_prompt(context, vocab),
+        no_speech_threshold=0.65,
+    )
+    if vocab and _supports_hotwords(model):
+        # Only pass proper names as hotwords so Whisper never forces generic task words
+        hot = [w for w in vocab if w[:1].isupper() and w.lower() not in stt_context.COMMON_WORDS][:_HOTWORD_COUNT]
+        if hot:
+            kwargs["hotwords"] = " ".join(hot)
     with _LOCK:
-        segments, _info = model.transcribe(
-            source,
-            language="en",
-            beam_size=3,
-            best_of=1,
-            vad_filter=duration_s >= 1.5,
-            vad_parameters=dict(min_silence_duration_ms=450, threshold=0.38),
-            condition_on_previous_text=False,
-            repetition_penalty=1.18,
-            no_repeat_ngram_size=3,
-            initial_prompt=_INITIAL_PROMPT,
-            no_speech_threshold=0.65,
-        )
+        segments, _info = model.transcribe(source, **kwargs)
         parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
 
-    text = " ".join(parts).strip()
-    low = text.lower().strip(" .!?,")
+    raw_text = " ".join(parts).strip()
+    low = raw_text.lower().strip(" .!?,")
     if low in _HALLUCINATIONS or any(sub in low for sub in _HALLUCINATION_SUBSTRINGS):
-        text = ""
-    print(f"[STT] dur={duration_s:.2f}s rms={rms:.4f} -> {text!r}", flush=True)
-    out: dict[str, Any] = {"text": text, "offline": True, "engine": "faster-whisper", "rms": round(rms, 4)}
+        raw_text = ""
+    text, corrections = stt_context.correct(raw_text, vocab, context) if raw_text else ("", [])
+    print(f"[STT] {mode} {model_name} dur={duration_s:.2f}s rms={rms:.4f} -> {text!r}", flush=True)
+    out: dict[str, Any] = {"text": text, "raw_text": raw_text, "corrections": corrections,
+                           "model": model_name, "mode": mode, "offline": True,
+                           "engine": "faster-whisper", "rms": round(rms, 4)}
     if audio_pcm is not None and text:
         out["voice_stress"] = _analyze_prosody(audio_pcm, text)
     return out
 
 
 def status() -> dict[str, Any]:
-    avail = is_available()
+    err = _check_ready()
     return {
-        "available": avail,
+        "available": err is None,
         "loaded": _MODEL is not None,
-        "engine": "faster-whisper" if avail else "none",
+        "engine": "faster-whisper",
         "model": _MODEL_NAME,
+        "final_model": _FINAL_MODEL_NAME,
+        "final_model_available": final_model_available(),
         "offline": True,
-        "error": _LOAD_ERROR,
+        "error": err or _LOAD_ERROR,
     }

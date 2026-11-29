@@ -48,7 +48,7 @@ RE_24 = re.compile(r"(?<![\d:.])(?P<h>[01]?\d|2[0-3]):(?P<mi>[0-5]\d)(?![\d:])")
 RE_AT = re.compile(rf"\bat\s+(?P<h>\d{{1,2}}|{_NUM})\b(?![:\d.%])")
 RE_WORDCLOCK = re.compile(r"\b(?P<w>noon|midday|lunchtime|lunch time|eod|end of (?:the )?day)\b")
 RE_REL = re.compile(
-    rf"\bin\s+(?P<n>\d+|an?|{_NUM}|half an?)\s+(?P<u>minutes?|mins?|hours?|hrs?|days?|weeks?)\b"
+    rf"\bin\s+(?P<n>\d+|an?|{_NUM}|half an?)\s+(?P<u>minutes?|mins?|hours?|hrs?|days?|weeks?|months?)\b"
 )
 RE_WEEKDAY = re.compile(rf"\b(?:(?P<mod>next|this|on|by|before|until|every)\s+)?(?P<wd>{_WD})\b")
 RE_DM = re.compile(rf"\b(?P<d>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<mon>{_MON})\b")
@@ -162,8 +162,14 @@ def _find_date(t: str, anchor: datetime) -> Tuple[Optional[date], Optional[Tuple
     if re.search(r"\b(?:this|the|next|at the) weekend\b", t):
         mod = "next" if re.search(r"\bnext weekend\b", t) else None
         return _next_weekday(a, 5, mod), None
+    if re.search(r"\bthis week\b", t):
+        return a + timedelta(days=7), None
     if re.search(r"\bnext week\b", t):
         return a + timedelta(days=(7 - a.weekday()) or 7), None
+    if re.search(r"\b(?:2|two)\s+weeks?\b|\bfortnight\b", t):
+        return a + timedelta(days=14), None
+    if re.search(r"\b(?:this|next)\s+month\b", t):
+        return a + timedelta(days=30), None
     m = RE_DM.search(t) or RE_MD.search(t)
     if m:
         month = MONTHS[m.group("mon")]
@@ -206,7 +212,8 @@ def parse_when(text: str, anchor: datetime) -> Optional[TimeHit]:
         elif unit.startswith(("hour", "hr")):
             dt, timed = anchor + timedelta(hours=n), True
         else:
-            days = n * (7 if unit.startswith("week") else 1)
+            mult = 30 if unit.startswith("month") else (7 if unit.startswith("week") else 1)
+            days = n * mult
             dt, timed = datetime.combine(anchor.date() + timedelta(days=int(days)), datetime.min.time().replace(hour=9)), False
         dt = dt.replace(second=0, microsecond=0)
         if timed:  # snap to the next 5 minutes so output is tidy and deterministic
